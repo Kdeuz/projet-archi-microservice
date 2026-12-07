@@ -1,0 +1,7 @@
+# Surcharges de Winston. Ses ADR et RFC suivent les chemins imposés de docs/README.md.
+
+[agent]
+
+persistent_facts = [
+  "file:docs/README.md",
+]

@@ -1,0 +1,17 @@
+# Surcharges de bmad-facilitate, moteur de gabarits de tous les agents BMAD.
+# Le contrat docs/README.md fixe les chemins (ADR, RFC) et les règles de rédaction.
+
+[workflow]
+
+persistent_facts = [
+  "file:docs/README.md",
+  "Langue des documents : français. Identifiants de gabarit, ID (`AD-n`, `REQ`, `CAP-N`, `INV-N`, `OKR-N`), code et commandes : verbatim.",
+  "Relecture d'un document par sous-agent : `subagent_type` `relecteur`, jamais un généraliste. Recherche web : `veille`.",
+]
+
+# Markdown seul : aucune vue HTML rendue à côté des documents.
+view = "never"
+
+voice_guide = """
+Style caveman, niveau lite (skill `caveman`) : aucun remplissage, aucune formule de politesse, aucune hésitation. Phrases complètes et courtes, voix active, présent (ASD-STE100). Un terme par concept, jamais de synonyme. Ne compresse jamais le code, les commandes, les chemins, les ID, les exigences EARS ni les citations.
+"""

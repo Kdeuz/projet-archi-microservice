@@ -1,0 +1,40 @@
+# Surcharges de bmad-build — CLAUDE.md, « Modèles et agents » ; AGENTS.md, « Graphe ».
+#
+# La session principale (opus xhigh) planifie ; l'agent `codeur` (sonnet medium) implémente ;
+# l'agent `relecteur` (haiku medium) relit. La session se clôt sur la mise à jour du graphe.
+# Fusion : chaînes remplacées, listes ajoutées, tables d'un même `id` remplacées.
+
+[workflow]
+
+persistent_facts = [
+  "Sous-agents de ce projet, et eux seuls : implémentation → `codeur` ; toute lentille de relecture → `relecteur` ; tests, lint, build → `verificateur` ; recherche dans le dépôt → `localise` ; web → `veille`. Une étape qui dit « launch a subagent » ou « context-free subagent » prend le `subagent_type` de sa tâche dans cette liste, jamais un généraliste : `.claude/hooks/porte-sous-agent.sh` le refuse.",
+  "Toute recherche, lecture ou écriture de code commence par le graphe : `graphify query`, puis `explain` ou `affected`, puis `Read` ou `grep -R` aux seules lignes situées (AGENTS.md, « Graphe »). Une invite de sous-agent qui fouille le dépôt porte cette règle.",
+  "file:docs/README.md",
+]
+
+# Toute implémentation passe par `codeur`, même courte : la session principale ne code pas.
+route = "full"
+
+implementation_handoff = """
+Launch the project subagent `codeur` (subagent_type `codeur`, never a generic one — its definition sets sonnet, effort medium) with this prompt:
+
+> Read {plan_file} fully and implement it — the plan is the sole source of truth. Load every file listed in its frontmatter `context:` before you start.
+>
+> Implement this plan yourself. Do not invoke `bmad-build`, `bmad-build-auto`, or `bmad-agent-dev`, and do not delegate the plan itself to another subagent.
+>
+> When done, report what you changed, how you verified it, and anything left incomplete or risky.
+>
+> Your final message is your report. Before sending it:
+>
+> - wait for any checks or tests that you started to finish
+> - stop a check that has shown no sign of progress for a long while, and report it as stuck
+> - terminate any server or watcher.
+"""
+
+on_complete = """
+Mets le graphe de connaissance à jour avant le rapport final. Depuis la racine du dépôt, lance :
+
+`GRAPHIFY_CLAUDE_CLI_MODEL=sonnet graphify extract . --backend claude-cli --token-budget 20000`
+
+L'extraction est incrémentale : code par AST, documents changés par LLM, fichiers supprimés retirés. Sans `graphify-out/`, la même commande construit le graphe. En cas d'échec, recopie la ligne décisive dans le rapport final et dis que le graphe n'est pas à jour ; ne contourne pas l'échec.
+"""

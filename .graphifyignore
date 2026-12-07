@@ -1,0 +1,5 @@
+# Le graphe couvre le code et la documentation du projet, pas l'outillage tiers.
+# S'ajoute au .gitignore, qu'il ne peut que restreindre.
+.claude/skills/
+_bmad/
+skills-lock.json
