@@ -1,0 +1,5 @@
+# Surcharges d'équipe de _bmad/config.toml, versionnées. Les tables fusionnent sur la base.
+# Toute la documentation, arbre BMAD compris, vit sous docs/ (contrat : docs/README.md).
+
+[core]
+output_folder = "{project-root}/docs"

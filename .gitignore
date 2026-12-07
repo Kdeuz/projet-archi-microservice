@@ -1,0 +1,18 @@
+# Graphe de connaissance, local (AGENTS.md, « Graphe »)
+graphify-out/
+
+# Rust
+target/
+
+# Front
+node_modules/
+dist/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Réglages personnels de Claude Code
+.claude/settings.local.json
+CLAUDE.local.md
