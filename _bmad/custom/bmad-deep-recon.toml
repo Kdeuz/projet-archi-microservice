@@ -1,0 +1,17 @@
+# Surcharges de bmad-deep-recon (fusionnées sur .claude/skills/bmad-deep-recon/customize.toml).
+# Le web passe par l'agent `veille` seul : CLAUDE.md, section « Veille ».
+
+[workflow]
+
+persistent_facts = [
+  "Décision du projet : toute recherche web et toute lecture de page web passent par le sous-agent `veille` (outil Agent, subagent_type `veille`), qui interroge le SearXNG auto-hébergé. Cela vaut pour les assistants de recherche, les vérificateurs et les runs à un seul assistant. Le fil principal ne cherche jamais sur le web : WebSearch est refusé dans ce projet, et les outils SearXNG n'existent que dans `veille`. Chaque invite à `veille` donne son contrat de retour (digest). Si `veille` répond `searxng injoignable`, arrête le Run, signale-le, et propose Draft ou Process ; jamais d'autre moteur.",
+  "Avant un tour à plusieurs assistants, vérifie les moteurs de SearXNG : `curl -s 'https://searxng.hearthfaber.cloud/search?q=test&format=json' | jq .unresponsive_engines`. Si les moteurs généralistes (brave, google, duckduckgo) sont suspendus, donne aux assistants des requêtes à bang (`!gh`, `!st`, `!mdn`, `!se`, `!arx`) et des URL officielles brutes proposées par le fil principal, pas des requêtes nues.",
+]
+
+external_sources = [
+  "SearXNG (par le sous-agent `veille` : searxng_web_search, web_url_read) : seule surface de recherche web du projet ; exige le laptop sur le tailnet.",
+]
+
+# Deux assistants en parallèle au plus : à trois et plus, les moteurs généralistes de SearXNG
+# se font suspendre (« too many requests », CAPTCHA).
+subagents = "low"

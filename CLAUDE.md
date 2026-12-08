@@ -27,7 +27,12 @@ Ce fichier vaut pour Claude Code seul. Le contexte du projet est dans `AGENTS.md
 
 ## Veille
 
-Le web passe par l'agent `veille` uniquement. Ses outils SearXNG sont déclarés dans son frontmatter (`mcpServers`) et n'existent pas dans le fil principal. L'instance `https://searxng.hearthfaber.cloud` ne répond que depuis le tailnet : une session cloud (claude.ai/code) n'a pas de veille. Les rapports vont dans `docs/veille/`.
+Le web passe par l'agent `veille` uniquement. `WebSearch` est refusé (`.claude/settings.json`). Les outils SearXNG de `veille` sont déclarés dans son frontmatter (`mcpServers`) et n'existent pas dans le fil principal. Les rapports vont dans `docs/veille/`.
+
+- L'instance `https://searxng.hearthfaber.cloud` ne répond que depuis le tailnet : une session cloud (claude.ai/code) n'a pas de veille. SearXNG injoignable : pas de recherche web, aucun autre moteur en repli.
+- Le serveur MCP inline de `veille` ne démarre que si ce dossier est approuvé : `hasTrustDialogAccepted` à `true` pour son chemin dans `~/.claude.json`. L'approbation d'un dossier parent ne suffit pas, et aucun dialogue ne s'affiche. Symptôme : `veille` démarre sans outils `searxng_*` et répond `searxng injoignable`.
+- `bmad-deep-recon` lance ses assistants en `veille`, deux en parallèle au plus (`_bmad/custom/bmad-deep-recon.toml`). Au-delà, les moteurs généralistes de SearXNG se font suspendre.
+- Santé des moteurs : `curl -s 'https://searxng.hearthfaber.cloud/search?q=test&format=json' | jq .unresponsive_engines`. Moteurs suspendus : bangs ciblés et pages officielles brutes, détaillés dans `.claude/agents/veille.md`.
 
 ## Caveman
 

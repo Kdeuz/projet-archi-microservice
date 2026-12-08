@@ -1,0 +1,186 @@
+# Contracts owned by epic E01 (accounts and profiles).
+# Companion of arch-epic-comptes-et-profils.md. Field names are snake_case,
+# dates are RFC 3339 UTC, ids are UUIDv7 (arch-spine, Consistency conventions).
+# Backend and frontend stories both build against this file.
+version: 1
+status: final
+
+errors:
+  media_type: application/problem+json   # RFC 9457, with a stable `code` field
+  codes:
+    validation_failed: 422     # body field-level errors in `errors: [{field, code}]`
+    invalid_username: 422      # E01-REQ-07, E01-REQ-44
+    invalid_password: 422      # E01-REQ-08
+    username_taken: 409        # E01-REQ-05
+    email_taken: 409           # E01-REQ-20, email change only
+    invalid_credentials: 401   # E01-REQ-10, wrong identifier or password at login
+    account_unverified: 403    # E01-REQ-04, only after a correct password; body adds can_resend: true
+    password_incorrect: 403    # E01-REQ-39, account deletion; not 401 so the client does not refresh
+    unauthenticated: 401       # missing, expired or invalid access token; client refreshes once
+    link_invalid: 410          # E01-REQ-23, expired, used or unknown link
+    rate_limited: 429          # E01-REQ-11, E01-REQ-12, with Retry-After
+    file_too_large: 413        # E01-REQ-26
+    unsupported_type: 415      # E01-REQ-26
+    ticket_invalid: 403        # media ticket bad signature, audience, expiry, or upload ticket reused
+    forbidden: 403             # E01-REQ-38
+    export_not_ready: 409      # export requested or assembling
+    export_unavailable: 410    # export failed or expired
+    not_found: 404
+
+limits:                         # configuration defaults, environment variables
+  username: { min: 3, max: 15, charset: "a-z0-9_." }
+  password: { min: 4, max: 15 }  # counted in Unicode scalar values
+  avatar_max_bytes: 2097152
+  avatar_types: [image/jpeg, image/png]
+  idle_after_seconds: 300
+  activity_signal_min_interval_seconds: 60
+  link_ttl: { verify_email: 24h, reset_password: 15m, change_password: 1h, change_email: 1h }
+  unverified_account_purge_after: 7d
+  refresh_grace_seconds: 30
+  refresh_token_ttl: 30d
+  rate: { login_per_identifier: 5/15m, login_per_ip: 20/15m, email_per_submitted_address: 3/1h }
+  media_ticket_ttl: { upload: 5m, read: 15m }
+  export_deadline: 72h
+  export_file_retention: 7d
+  outbound_email: { max_attempts: 5, sent_row_retention: 7d }
+
+access_token:
+  format: JWT
+  alg: EdDSA                    # Ed25519
+  header: [alg, typ, kid]
+  claims:
+    iss: identity
+    aud: messagerie
+    sub: user_id
+    sid: session_id
+    iat: unix seconds
+    exp: iat + 900
+  cookies:
+    access_token: { path: /, http_only: true, secure: true, same_site: Strict }
+    refresh_token: { path: /api/identity/sessions, http_only: true, secure: true, same_site: Strict, value: "base64url(32 random bytes)" }
+  verification_keys_env: IDENTITY_JWT_PUBLIC_KEYS   # "kid1=<base64 public key>,kid2=..."
+
+media_ticket:
+  format: JWT
+  alg: EdDSA
+  header: [alg, typ, kid]       # kid tells media which issuer key to use
+  claims_common: { iss: "identity | core", aud: media, jti: ticket_id, iat, exp }
+  upload: { act: upload, purpose: avatar, owner_id: uuid, max_bytes: int, types: [string] }   # jti single use
+  read: { act: read, file_id: uuid }
+  verification_keys_env: MEDIA_TICKET_PUBLIC_KEYS
+
+http:
+  identity:                     # prefix /api/identity
+    - { method: POST, path: /accounts, auth: none,
+        body: { email: string, username: string, password: string },
+        responses: { 202: "empty, whether the email has an account or not", 409: username_taken, 422: [invalid_username, invalid_password, validation_failed], 429: rate_limited } }
+    - { method: POST, path: /accounts/verify, auth: none, body: { token: string },
+        responses: { 204: empty, 410: link_invalid } }
+    - { method: POST, path: /verification-emails, auth: none, body: { email: string },
+        responses: { 202: "empty, whether the email has an account or not", 429: rate_limited } }
+    - { method: POST, path: /sessions, auth: none,
+        body: { identifier: "email or username", password: string },
+        responses: { 204: "sets access_token and refresh_token", 401: invalid_credentials, 403: "account_unverified, body { can_resend: true }", 429: rate_limited } }
+    - { method: POST, path: /sessions/refresh, auth: refresh_token cookie,
+        responses: { 204: "rotates both cookies", 401: unauthenticated } }
+    - { method: DELETE, path: /sessions/current, auth: access_token,
+        responses: { 204: "closes this session, clears cookies" } }
+    - { method: POST, path: /password-resets, auth: none, body: { email: string },
+        responses: { 202: "empty, whether the email has an account or not", 429: rate_limited } }
+    - { method: POST, path: /me/password-changes, auth: access_token,
+        responses: { 202: "link sent; the token remembers the requesting session", 429: rate_limited } }
+    - { method: POST, path: /passwords, auth: none,
+        body: { token: "reset_password or change_password link token", new_password: string },
+        responses: { 204: "reset closes all sessions; change keeps the requesting session and closes the others", 410: link_invalid, 422: invalid_password } }
+    - { method: POST, path: /me/email-changes, auth: access_token, body: { new_email: string },
+        responses: { 202: "link sent to the new address", 409: email_taken, 429: rate_limited } }
+    - { method: POST, path: /email-changes/confirm, auth: none, body: { token: string },
+        responses: { 204: "email replaced; email_changed_notice sent to the old address", 409: email_taken, 410: link_invalid } }
+    - { method: GET, path: /me, auth: access_token,
+        responses: { 200: { id: uuid, email: string, username: string, avatar_file_id: "uuid | null", chosen_presence: presence_status } } }
+    - { method: PATCH, path: /me, auth: access_token, body: { username: string },
+        responses: { 200: "same body as GET /me", 409: username_taken, 422: invalid_username } }
+    - { method: PUT, path: /me/presence, auth: access_token, body: { status: presence_status },
+        responses: { 204: empty } }
+    - { method: POST, path: /me/avatar-upload-tickets, auth: access_token,
+        responses: { 201: { ticket: string, upload_url: "/api/media/files?ticket=...", expires_at: datetime } } }
+    - { method: POST, path: /me/exports, auth: access_token,
+        responses: { 202: { export_id: uuid, deadline_at: datetime } } }
+    - { method: GET, path: /me/exports, auth: access_token,
+        responses: { 200: { exports: [{ export_id: uuid, status: export_status, requested_at: datetime, deadline_at: datetime }] } } }
+    - { method: GET, path: "/me/exports/{export_id}/download", auth: access_token,
+        responses: { 302: "Location: /api/media/files/{file_id}?ticket=<read ticket>", 403: forbidden, 404: not_found, 409: export_not_ready, 410: export_unavailable } }
+    - { method: DELETE, path: /me, auth: access_token, body: { password: string },
+        responses: { 204: "account deleted, clears cookies", 403: password_incorrect, 429: rate_limited } }
+  media:                        # prefix /api/media
+    - { method: POST, path: /files, auth: "upload ticket in query", body: "raw bytes; type read from magic bytes",
+        responses: { 201: { file_id: uuid }, 403: ticket_invalid, 413: file_too_large, 415: unsupported_type } }
+    - { method: GET, path: "/avatars/{file_id}", auth: access_token,
+        responses: { 200: "image bytes, Cache-Control: private, max-age=86400, immutable", 404: "not_found, also for any purpose other than avatar" } }
+    - { method: GET, path: "/files/{file_id}", auth: "read ticket in query",
+        responses: { 200: "file bytes, Content-Disposition: attachment", 403: ticket_invalid, 404: not_found } }
+  all_services:
+    - { method: GET, path: /health, auth: none, responses: { 200: empty } }
+
+enums:
+  presence_status: [online, away, dnd, offline]
+  export_status: [requested, assembling, ready, failed, expired]
+  file_purpose: [avatar, export]
+  email_template: [verify_email, account_exists_notice, reset_password, change_password, change_email, email_changed_notice, export_ready]
+
+event_envelope:
+  id: uuid                      # also the Nats-Msg-Id header
+  type: string                  # equals the subject
+  version: int                  # starts at 1
+  occurred_at: datetime
+  producer: string              # service name
+  data: object
+
+jetstream:
+  streams:
+    IDENTITY: { subjects: ["identity.>"], storage: file, retention: limits, max_age: 7d, duplicate_window: 2m }
+    MEDIA: { subjects: ["media.>"], storage: file, retention: limits, max_age: 7d, duplicate_window: 2m }
+  durable_consumers:            # name = consuming service; dedup by processed_events
+    policy: { ack: explicit, ack_wait: 30s, max_deliver: 10, on_last_failure: "log error, then ack" }
+    identity: { streams: [MEDIA], filter: ["media.file.stored", "media.export.part_ready"] }
+    media: { streams: [IDENTITY], filter: ["identity.user.deleted", "identity.file.released", "identity.export.requested", "identity.export.parts_ready"] }
+  ephemeral_consumers:          # gateway has no database; effects are idempotent; session.check covers restarts
+    gateway: { streams: [IDENTITY], deliver: new, filter: ["identity.presence.chosen", "identity.session.revoked", "identity.user.deleted"] }
+  object_store:
+    export-parts: { max_age: 72h, object_name: "<export_id>/<part>.csv" }
+
+events:
+  identity.profile.updated:     { user_id: uuid, username: string, avatar_file_id: "uuid | null" }   # on activation and each change
+  identity.presence.chosen:     { user_id: uuid, status: presence_status }
+  identity.session.revoked:     { user_id: uuid, session_ids: [uuid] }
+  identity.user.deleted:        { user_id: uuid }
+  identity.file.released:       { file_id: uuid }
+  identity.export.requested:    { export_id: uuid, user_id: uuid, deadline_at: datetime }   # exporters act per (export_id, part)
+  identity.export.parts_ready:  { export_id: uuid, user_id: uuid, parts: [{ part: string, object_name: string }] }   # published once
+  media.export.part_ready:      { export_id: uuid, part: string, object_name: string }
+  media.file.stored:            { file_id: uuid, owner_id: uuid, purpose: file_purpose, ticket_id: "uuid | null", export_id: "uuid | null", size_bytes: int }
+  # identity writes its own export parts in process and records them in export_parts directly
+
+nats_core:
+  gateway.presence.changed:     { user_id: uuid, status: presence_status, occurred_at: datetime }   # status as seen by others
+  identity.session.check:       { responder: identity, request: { session_id: uuid }, reply: { active: bool, chosen_presence: presence_status }, timeout: 500ms,
+                                  on_timeout: "gateway closes the WebSocket with 1013 and publishes no presence" }
+  delivery.<user_id>:           { body: websocket_server_frame }   # published by core from E02
+
+websocket:
+  path: /ws
+  auth: access_token cookie; Origin must equal the web origin; identity.session.check at open
+  frame: { type: string, data: object }
+  server_to_client:
+    presence.self: { chosen: presence_status, effective: presence_status }
+  client_to_server:
+    activity: {}                # at most once per activity_signal_min_interval_seconds
+  close_codes:
+    1013: session could not be checked; client retries with backoff
+    4001: access token expired; client refreshes then reconnects
+    4003: session revoked or account deleted; client goes to login
+
+export_parts:                   # identity config EXPORT_PARTS; E02 adds core parts
+  identity.account: "users row without password_hash"
+  identity.sessions: "sessions without token hashes"
+  media.files: "files metadata owned by the user"

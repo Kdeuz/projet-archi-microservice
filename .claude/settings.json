@@ -12,6 +12,9 @@
       "Bash(graphify path *)",
       "Bash(graphify affected *)",
       "Bash(graphify update *)"
+    ],
+    "deny": [
+      "WebSearch"
     ]
   },
   "hooks": {
