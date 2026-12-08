@@ -10,6 +10,8 @@ sources:
   - docs/initiative-messagerie/prd-messagerie/prd-messagerie.md
 companions:
   - docs/initiative-messagerie/arch-spine-messagerie/arch-spine-messagerie.md
+  - docs/initiative-messagerie/tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/arch-epic-comptes-et-profils.md
+  - docs/initiative-messagerie/tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/contract.yaml
 after: []
 refined: true
 risk: medium
@@ -127,3 +129,8 @@ Règles tranchées par le porteur du produit le 2026-12-08 (voir Notes). Les bor
 - Assumption: la suppression du compte libère aussi son e-mail (E01-REQ-43).
 - Assumption: l'`arch-epic` de E01 fixe en configuration la taille maximale de l'avatar, la durée d'inactivité, la durée des liens de vérification et de changement, les bornes de débit et le délai annoncé de l'export.
 - Unknown: l'`arch-epic` de cet epic tranche le coût de livraison de la présence, le routeur du client Lit, la durée des URL signées et la compatibilité de TypeScript 7 avec Lit 3 et Vite 8 (arch-spine, Explicitly deferred decisions, Open questions).
+- Decision: 2026-12-08 — Découpage en 11 stories, chacune backend ou frontend, jamais les deux. Une story frontend attend la story backend dont elle consomme le contrat. Règle du porteur du produit ; elle remplace ici la règle « pas de story horizontale » de Sofia.
+- Decision: 2026-12-08 — Deux voies, chacune en chaîne, car ses stories touchent le même code : backend 1, 3, 5, 7, 9, 10 ; frontend 2, 4, 6, 8, 11. Chaque story frontend attend aussi la précédente de sa voie.
+- Decision: 2026-12-08 — La story 1 configure toutes les routes Caddy de `web`, pour que les stories 2, 5 et 7 ne touchent pas le même fichier.
+- Decision: 2026-12-08 — Seule la story 1 est détaillée à l'inception. Les autres restent des entrées à détailler au démarrage.
+- Open question: `ux-epic` de E01 (Sally, `bmad-agent-ux-designer`) en suspens, ni accepté ni refusé. Sans lui, les stories frontend 2, 4, 6, 8 et 11 laissent les écrans au développeur. Porteur du produit, avant le démarrage de la story 2.
