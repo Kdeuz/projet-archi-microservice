@@ -111,11 +111,14 @@ Repris tels quels du [PRD](prd-messagerie/prd-messagerie.md#invariants), validé
 
 - Open question: OQ-1 — Les groupes privés n'ont-ils aucun classifieur ? Porteur du produit, à l'inception de E09.
 - Open question: OQ-2 — Mode du classifieur (avant diffusion, après diffusion ou mixte) et budget de verdict. Porteur du produit, à l'inception de E09.
-- Open question: OQ-3 — Définition de « bannissable » et jeu de test maison de messages de chat en français. Porteur du produit, avant le banc d'essai de E09.
+- Decision: 2026-12-08 — OQ-3, définition : le classifieur range chaque message de serveur en « normal » ou dans une de quatre classes : injure, sexisme, racisme, homophobie. L'admin de chaque serveur choisit les classes que son serveur refuse. Un message est bannissable dans ce serveur si sa classe est refusée. Porteur du produit.
+- Decision: 2026-12-08 — OQ-3, jeu de test maison : 25 % de messages sains clairs, 25 % de sains ambigus, 10 % pour chacune des quatre classes en cas clair, 10 % de messages ambigus rangés dans une des quatre classes. Porteur du produit.
+- Decision: 2026-12-08 — OKR-3 se mesure sur le jeu de test en rappel global : les quatre classes comptent comme bannissables. Porteur du produit.
+- Open question: OQ-3, reste — Taille du jeu de test, provenance des messages et personne qui les étiquette. Porteur du produit, avant le banc d'essai de E09.
 - Open question: OQ-4 — Moteur d'inférence et modèle du classifieur. Winston, par ADR après le banc d'essai de E09.
 - Open question: OQ-6 — Fournisseur cloud et stockage objet. Winston et porteur du produit, quand le porteur décide d'héberger hors de son serveur (arch-spine, Explicitly deferred decisions ; le PRD disait « avant le premier déploiement »).
 - Open question: OQ-7 — API de GIF tierce, ou GIF envoyés comme fichiers seulement. Porteur du produit après veille, à l'inception de E07.
-- Open question: OQ-8 — Messages d'un compte supprimé : effacés ou anonymisés, et dans quel délai. Porteur du produit, à l'inception de E01.
+- Decision: 2026-12-08 — OQ-8 : les messages d'un compte supprimé sont anonymisés, pas effacés, dès la suppression du compte. Leur contenu reste ; leur auteur n'est plus identifiable. Porteur du produit.
 - Open question: OQ-9 — Taille maximale et types acceptés des pièces jointes. Porteur du produit, à l'inception de E07.
 - Source conflict: le PRD (Shared nouns) donne le Journal d'audit à E05. INV-8 et AD-14 exigent pourtant qu'E03 l'écrive quand l'admin de groupe retire un message, avant E05.
 - Assumption: E03 décide par le statut d'admin du Membre et par le réglage d'ajout du groupe. E05 introduit Droit et Rôle et y range ces règles.

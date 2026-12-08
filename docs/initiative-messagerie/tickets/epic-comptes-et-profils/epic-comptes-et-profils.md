@@ -40,7 +40,7 @@ Texte dans l'[initiative](../../initiative-messagerie.md#invariants).
 - Un utilisateur crée un compte, se connecte et réinitialise son mot de passe. En local, l'e-mail arrive dans Mailpit.
 - Un utilisateur voit la présence d'un autre utilisateur : en ligne, absent, ne pas déranger, hors ligne.
 - Un utilisateur règle son pseudo global et son avatar.
-- Un utilisateur exporte ses données, puis supprime son compte, selon la réponse à OQ-8.
+- Un utilisateur exporte ses données, puis supprime son compte. Ses messages restent, anonymisés dès la suppression (OQ-8).
 - `identity` stocke chaque mot de passe haché en Argon2id (INV-12, AD-7).
 
 ## Boundaries
@@ -60,5 +60,4 @@ Texte dans l'[initiative](../../initiative-messagerie.md#invariants).
 
 ## Notes
 
-- Open question: OQ-8 — Messages d'un compte supprimé : effacés ou anonymisés, et dans quel délai. Porteur du produit, à l'inception de cet epic.
 - Unknown: l'`arch-epic` de cet epic tranche qui voit la présence, le routeur du client Lit, la durée des URL signées et la compatibilité de TypeScript 7 avec Lit 3 et Vite 8 (arch-spine, Explicitly deferred decisions, Open questions).
