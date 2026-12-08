@@ -48,6 +48,7 @@ Texte dans l'[initiative](../../initiative-messagerie.md#invariants).
 
 - Un admin crée un serveur, des catégories et des salons. Il personnalise le serveur : nom, photo, fond, pseudo propre au serveur.
 - Un membre rejoint le serveur par un lien d'invitation, qui porte une expiration et un nombre d'utilisations, puis discute dans un salon.
+- Les membres d'un serveur voient la présence les uns des autres ; un membre invisible apparaît hors ligne (E01-REQ-33).
 - Chaque message de salon traverse l'étape `moderation_gate`, vide (AD-8).
 - Le test de charge à 50 utilisateurs connectés tient OKR-1 Passable (≤ 1 s au p95) et rapporte OKR-2.
 - Le même test mesure OKR-1 à 500 connectés. S'il manque OKR-1 Bon, la livraison par conversation se décide par ADR (arch-spine, Explicitly deferred decisions).

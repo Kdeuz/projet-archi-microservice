@@ -48,6 +48,7 @@ Texte dans l'[initiative](../../initiative-messagerie.md#invariants).
 ## Done when
 
 - Un admin crée un groupe avec des amis et lui donne un nom, une photo et un fond. Chaque membre y porte un pseudo propre au groupe.
+- Les membres d'un groupe voient la présence les uns des autres ; un membre invisible apparaît hors ligne (E01-REQ-33).
 - L'admin choisit « seul l'admin ajoute des membres » ou « tout membre ajoute des membres », et le backend applique ce réglage (INV-1).
 - L'admin retire un message. Son contenu n'apparaît plus dans aucune lecture ultérieure (INV-7), et l'action entre au journal d'audit (INV-8, AD-14).
 - Le test de charge en fin d'epic tient OKR-1 Passable (≤ 1 s au p95) avec 50 connectés et rapporte OKR-2.

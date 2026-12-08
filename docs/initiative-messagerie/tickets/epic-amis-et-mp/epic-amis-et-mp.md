@@ -49,8 +49,10 @@ Texte dans l'[initiative](../../initiative-messagerie.md#invariants).
 
 - A envoie une demande d'ami et B l'accepte. Ils échangent, éditent et suppriment des messages en MP, en temps réel.
 - Un MP affiche « vu » et « en train d'écrire ».
+- Deux amis voient la présence l'un de l'autre ; un ami invisible apparaît hors ligne (E01-REQ-33).
 - Quand A bloque B, le backend refuse chaque MP et chaque demande d'ami de B vers A (INV-5).
 - Un message supprimé n'apparaît plus dans aucune lecture ultérieure (INV-7).
+- Après la suppression d'un compte, ses messages restent lisibles et leur auteur n'est plus identifiable (OQ-8, E01-REQ-42).
 - Le test de charge à 50 utilisateurs connectés tient OKR-1 Passable (≤ 1 s au p95) et rapporte OKR-2.
 
 ## Boundaries
