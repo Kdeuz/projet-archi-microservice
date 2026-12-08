@@ -1,0 +1,98 @@
+# Pile de base : `web` (Caddy), `postgres`, `nats`, `mailpit`, `identity`.
+# Les services `gateway` et `media` arrivent avec les stories 5 et 7 ; leurs routes Caddy existent déjà.
+name: messagerie
+
+services:
+  web:
+    image: caddy:2.11.9-alpine
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    environment:
+      IDENTITY_UPSTREAM: ${IDENTITY_UPSTREAM:-identity:8080}
+      MEDIA_UPSTREAM: ${MEDIA_UPSTREAM:-media:8080}
+      GATEWAY_UPSTREAM: ${GATEWAY_UPSTREAM:-gateway:8080}
+    volumes:
+      - ./web/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./web/public:/srv:ro
+    mem_limit: 128m
+    cpus: 0.5
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-messagerie}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copier .env.example vers .env}
+      POSTGRES_DB: identity
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d identity"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 512m
+    cpus: 1
+    restart: unless-stopped
+
+  nats:
+    image: nats:2.15-alpine
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    volumes:
+      - nats-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8222/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 256m
+    cpus: 0.5
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 128m
+    cpus: 0.5
+    restart: unless-stopped
+
+  identity:
+    build:
+      context: .
+      dockerfile: services/identity/Dockerfile
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-messagerie}:${POSTGRES_PASSWORD}@postgres:5432/identity
+      BIND_ADDR: 0.0.0.0:8080
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
+      IDENTITY_JWT_KID: ${IDENTITY_JWT_KID:?copier .env.example vers .env}
+      IDENTITY_JWT_PRIVATE_KEY: ${IDENTITY_JWT_PRIVATE_KEY:?générer une clé, voir .env.example}
+      IDENTITY_JWT_PUBLIC_KEYS: ${IDENTITY_JWT_PUBLIC_KEYS:?générer une clé, voir .env.example}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_TLS: ${SMTP_TLS:-none}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-Messagerie <no-reply@messagerie.local>}
+      RUST_LOG: ${RUST_LOG:-info}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/identity", "--healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 256m
+    cpus: 1
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  nats-data:

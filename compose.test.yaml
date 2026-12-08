@@ -1,0 +1,34 @@
+# Base de tests d'intégration (`#[sqlx::test]`), sur tmpfs : rien ne survit à l'arrêt.
+#   docker compose -f compose.test.yaml up -d --wait
+#   DATABASE_URL=postgres://messagerie:messagerie-test@127.0.0.1:5433/postgres cargo test --workspace
+name: messagerie-test
+
+services:
+  postgres:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_USER: messagerie
+      POSTGRES_PASSWORD: messagerie-test
+    command: ["-c", "fsync=off", "-c", "full_page_writes=off", "-c", "max_connections=200"]
+    ports:
+      - "127.0.0.1:5433:5432"
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U messagerie"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  nats:
+    image: nats:2.15-alpine
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    ports:
+      - "127.0.0.1:4223:4222"
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8222/healthz || exit 1"]
+      interval: 2s
+      timeout: 3s
+      retries: 15

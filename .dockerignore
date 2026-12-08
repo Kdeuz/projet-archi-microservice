@@ -1,0 +1,8 @@
+target/
+graphify-out/
+docs/
+_bmad/
+_bmad-output/
+.git/
+.env
+.env.*

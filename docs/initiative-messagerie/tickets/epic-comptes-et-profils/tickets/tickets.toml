@@ -42,7 +42,7 @@ references = [
   "architecture — docs/initiative-messagerie/tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/arch-epic-comptes-et-profils.md#stack",
   "architecture — docs/initiative-messagerie/tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/contract.yaml",
 ]
-notes = ["Open question de l'arch-epic : TypeScript 7 avec `experimentalDecorators`. En cas d'échec, la story fixe TypeScript 5.x."]
+notes = ["Open question de l'arch-epic : TypeScript 7 avec `experimentalDecorators`. En cas d'échec, la story fixe TypeScript 5.x.", "Story 1 : les e-mails pointent vers {PUBLIC_BASE_URL}/verify-email?token=… (verify_email) et /login (account_exists_notice) ; le client sert ces routes ou les gabarits de services/identity/src/mail.rs changent."]
 after = [1]
 hitl = false
 risk = "medium"
@@ -146,6 +146,7 @@ after = [5]
 hitl = false
 risk = "high"
 refine = true
+notes = ["Story 1 : DELETE /sessions/current supprime la session sans écrire identity.session.revoked en outbox ; à ajouter pour que gateway ferme le WebSocket en 4003 à la déconnexion."]
 
 [[entry]]
 id = 8

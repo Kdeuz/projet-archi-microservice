@@ -1,0 +1,21 @@
+# Surcharge de développement : publie les ports de l'infrastructure sur l'hôte.
+# Pour lancer `identity` par `cargo run` sur l'hôte (le port 8080 est pris par `web`),
+# mettre dans .env :
+#   BIND_ADDR=0.0.0.0:8081
+#   IDENTITY_UPSTREAM=host.docker.internal:8081
+# et arrêter le service conteneur : `docker compose ... stop identity`.
+services:
+  web:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+  postgres:
+    ports:
+      - "127.0.0.1:5432:5432"
+  nats:
+    ports:
+      - "127.0.0.1:4222:4222"
+      - "127.0.0.1:8222:8222"
+  mailpit:
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"

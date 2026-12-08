@@ -1,0 +1,31 @@
+{
+	auto_https off
+	admin off
+}
+
+:80 {
+	# `X-Forwarded-For` est remplacé par l'IP du client : `identity` s'y fie (AD-25).
+	handle_path /api/identity/* {
+		reverse_proxy {$IDENTITY_UPSTREAM:identity:8080} {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+
+	handle_path /api/media/* {
+		reverse_proxy {$MEDIA_UPSTREAM:media:8080} {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+
+	handle /ws {
+		reverse_proxy {$GATEWAY_UPSTREAM:gateway:8080} {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}
