@@ -1,0 +1,116 @@
+# Epics de l'initiative Messagerie, repris de l'Epic map du PRD.
+# L'ordre des tables est l'ordre de construction. Un `id` n'est jamais réutilisé.
+
+[[epic]]
+id = 1
+slug = "epic-comptes-et-profils"
+title = "Comptes et profils"
+description = "Un visiteur crée un compte, se connecte, règle son profil et sa présence, exporte ses données et supprime son compte. L'epic pose le socle : gateway WebSocket, outbox vers NATS, envoi de fichier avec URL signée."
+covers = ["E01", "CAP-1", "CAP-2"]
+
+[[epic]]
+id = 2
+slug = "epic-amis-et-mp"
+title = "Amis et MP"
+description = "Deux utilisateurs deviennent amis et discutent en MP, en temps réel, et un blocage coupe le contact. L'epic pose le cœur des messages : conversation, seq, chemin d'envoi, position de lecture."
+covers = ["E02", "CAP-2", "CAP-3", "CAP-4"]
+okrs = ["OKR-1", "OKR-2"]
+after = [{ epic = 1, needs = "comptes, jetons d'accès, gateway WebSocket, événements de Profil et socle outbox vers NATS" }]
+
+[[epic]]
+id = 3
+slug = "epic-groupes-prives"
+title = "Groupes privés"
+description = "Des amis discutent à plusieurs dans un groupe privé que son admin personnalise, règle et nettoie. L'epic définit Espace et Membre, et ouvre le journal d'audit."
+covers = ["E03", "CAP-4", "CAP-5"]
+okrs = ["OKR-1", "OKR-2"]
+after = [
+  { epic = 1, needs = "envoi de fichier avec URL signée (AD-10), pour la photo et le fond du groupe" },
+  { epic = 2, needs = "amitiés, conversations, cœur des messages et seq" },
+]
+
+[[epic]]
+id = 4
+slug = "epic-serveurs-et-salons"
+title = "Serveurs et salons"
+description = "Une communauté a son serveur, ses salons, ses catégories, et invite par lien. Le chemin d'envoi porte la porte de modération, vide."
+covers = ["E04", "CAP-4", "CAP-5"]
+okrs = ["OKR-1", "OKR-2"]
+after = [
+  { epic = 1, needs = "envoi de fichier avec URL signée (AD-10), pour la photo et le fond du serveur" },
+  { epic = 2, needs = "cœur des messages" },
+  { epic = 3, needs = "noms Espace et Membre, avec le pseudo propre à l'espace" },
+]
+
+[[epic]]
+id = 5
+slug = "epic-droits-et-moderation-manuelle"
+title = "Droits et modération manuelle"
+description = "Admins et modérateurs règlent rôles et droits et sanctionnent, dans les serveurs et les groupes privés. Chaque action entre au journal d'audit."
+covers = ["E05", "CAP-6", "CAP-7"]
+okrs = ["OKR-4", "OKR-5"]
+after = [
+  { epic = 3, needs = "groupes privés, leurs membres et le journal d'audit" },
+  { epic = 4, needs = "serveurs, salons et liens d'invitation" },
+]
+
+[[epic]]
+id = 6
+slug = "epic-messages-enrichis"
+title = "Messages enrichis"
+description = "Les membres réagissent, épinglent, mentionnent, répondent en citant, ouvrent un fil, mettent en forme et créent un sondage dans toutes les conversations. L'epic construit la crate egress-guard (AD-9) pour l'aperçu des liens."
+covers = ["E06", "CAP-8"]
+after = [
+  { epic = 2, needs = "messages en MP" },
+  { epic = 3, needs = "messages en groupe privé" },
+  { epic = 4, needs = "messages en salon" },
+]
+
+[[epic]]
+id = 7
+slug = "epic-pieces-jointes"
+title = "Pièces jointes"
+description = "Les membres partagent photos, documents et GIF dans un MP, un groupe et un salon."
+covers = ["E07", "CAP-9"]
+after = [
+  { epic = 1, needs = "envoi de fichier avec URL signée (AD-10), étendu aux pièces jointes" },
+  { epic = 2, needs = "messages en MP" },
+  { epic = 3, needs = "messages en groupe privé" },
+  { epic = 4, needs = "messages en salon" },
+]
+
+[[epic]]
+id = 8
+slug = "epic-notifications-et-recherche"
+title = "Notifications et recherche"
+description = "Un membre hors de l'onglet reçoit ses notifications de mention, voit ses non-lus, met en sourdine et retrouve un ancien message."
+covers = ["E08", "CAP-10"]
+okrs = ["OKR-2"]
+after = [
+  { epic = 2, needs = "position de lecture" },
+  { epic = 4, needs = "salons et serveurs à mettre en sourdine" },
+  { epic = 6, needs = "mentions et crate egress-guard (AD-9)" },
+]
+
+[[epic]]
+id = 9
+slug = "epic-moderation-automatique"
+title = "Modération automatique"
+description = "Dans les serveurs, le classifieur juge chaque message et alerte un modérateur ou supprime le message. Son banc d'essai démarre en parallèle de E01."
+covers = ["E09", "CAP-11"]
+okrs = ["OKR-3", "OKR-4", "OKR-5"]
+after = [
+  { epic = 4, needs = "porte de modération sur le chemin d'envoi (AD-8)" },
+  { epic = 5, needs = "alertes de modération et journal d'audit" },
+]
+
+[[epic]]
+id = 10
+slug = "epic-webhooks-entrants"
+title = "Webhooks entrants"
+description = "Un service externe poste dans un salon par l'URL d'un webhook, et un admin révoque ce webhook."
+covers = ["E10", "CAP-12"]
+after = [
+  { epic = 4, needs = "salons et porte de modération (AD-8, AD-16)" },
+  { epic = 5, needs = "droit de gérer les webhooks" },
+]
