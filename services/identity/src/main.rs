@@ -66,6 +66,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             store: store.clone(),
             parts: config.export_parts.clone(),
         },
+        common::consumer::BACKOFF,
     ));
     tokio::spawn(exports::run_worker(pool.clone(), store, config.clone()));
     tokio::spawn(purge::run_worker(

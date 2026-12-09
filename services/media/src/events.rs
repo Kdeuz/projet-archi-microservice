@@ -90,15 +90,17 @@ impl EventHandler for Handler {
     }
 
     /// Efface les fichiers du volume après le commit ; fichier déjà absent : aucun échec.
-    async fn after_commit(&self, _envelope: &Envelope, file_ids: Vec<Uuid>) {
+    async fn after_commit(&self, file_ids: Vec<Uuid>) -> Result<(), BoxError> {
+        let mut first: Option<BoxError> = None;
         for file_id in file_ids {
             if let Err(error) =
                 tokio::fs::remove_file(self.files_dir.join(file_id.to_string())).await
                 && error.kind() != std::io::ErrorKind::NotFound
             {
-                tracing::error!(%error, %file_id, "effacement du fichier");
+                first.get_or_insert(format!("effacement du fichier {file_id} : {error}").into());
             }
         }
+        first.map_or(Ok(()), Err)
     }
 }
 

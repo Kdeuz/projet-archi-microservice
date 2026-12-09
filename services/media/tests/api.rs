@@ -765,3 +765,47 @@ async fn user_deleted_erases_the_owner_files_only_and_is_acked_once(pool: PgPool
     );
     assert_eq!(m.files_on_disk(), 1);
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn replay_erases_a_file_left_by_a_stop_between_commit_and_after_commit(pool: PgPool) {
+    // E01-REQ-42 : arrêt simulé, ligne `pending_effects` et fichier posés à la main.
+    let m = Media::new(pool).await;
+    let (old, young) = (Uuid::now_v7(), Uuid::now_v7());
+    std::fs::create_dir_all(&m.dir).unwrap();
+    std::fs::write(m.dir.join(old.to_string()), b"x").unwrap();
+    std::fs::write(m.dir.join(young.to_string()), b"x").unwrap();
+    for (id, file) in [(Uuid::now_v7(), old), (Uuid::now_v7(), young)] {
+        sqlx::query("INSERT INTO pending_effects (event_id, done) VALUES ($1, $2)")
+            .bind(id)
+            .bind(json!([file]))
+            .execute(&m.pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query(
+        "UPDATE pending_effects SET created_at = now() - interval '2 minutes' WHERE done = $1",
+    )
+    .bind(json!([old]))
+    .execute(&m.pool)
+    .await
+    .unwrap();
+    let handler = m.handler();
+    assert_eq!(
+        consumer::replay_pending(&m.pool, &handler).await.unwrap(),
+        1
+    );
+    assert!(!m.dir.join(old.to_string()).exists());
+    assert!(m.dir.join(young.to_string()).exists());
+    assert_eq!(m.count("SELECT count(*) FROM pending_effects").await, 1);
+    // Fichier déjà absent au rejeu : compte comme effacé.
+    sqlx::query("UPDATE pending_effects SET created_at = now() - interval '2 minutes'")
+        .execute(&m.pool)
+        .await
+        .unwrap();
+    std::fs::remove_file(m.dir.join(young.to_string())).unwrap();
+    assert_eq!(
+        consumer::replay_pending(&m.pool, &handler).await.unwrap(),
+        1
+    );
+    assert_eq!(m.count("SELECT count(*) FROM pending_effects").await, 0);
+}

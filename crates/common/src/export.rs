@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use async_nats::jetstream::{
     self,
-    object_store::{Config as BucketConfig, ObjectStore},
+    object_store::{Config as BucketConfig, DeleteErrorKind, ObjectStore},
 };
 
 use crate::outbox::BoxError;
@@ -46,13 +46,20 @@ pub async fn put_part(store: &ObjectStore, name: &str, bytes: &[u8]) -> Result<(
     Ok(())
 }
 
-/// Efface des objets du seau ; un échec est journalisé, pas propagé.
-pub async fn delete_objects(store: &ObjectStore, names: &[String]) {
+/// Efface des objets du seau ; objet absent = succès, tous les noms sont tentés, première autre erreur rendue (effet
+/// rejouable, ADR-0005).
+pub async fn delete_objects(store: &ObjectStore, names: &[String]) -> Result<(), BoxError> {
+    let mut first: Option<BoxError> = None;
     for name in names {
-        if let Err(error) = store.delete(name.as_str()).await {
-            tracing::warn!(%error, %name, "effacement d'une part d'export");
+        match store.delete(name.as_str()).await {
+            Ok(()) => {}
+            Err(error) if error.kind() == DeleteErrorKind::NotFound => {}
+            Err(error) => {
+                first.get_or_insert(format!("effacement de {name} : {error}").into());
+            }
         }
     }
+    first.map_or(Ok(()), Err)
 }
 
 /// Efface les objets d'un export du seau ; un échec est journalisé, pas propagé.
@@ -62,7 +69,9 @@ pub async fn delete_parts(
     parts: &[String],
 ) {
     let names: Vec<String> = parts.iter().map(|p| object_name(&export_id, p)).collect();
-    delete_objects(store, &names).await;
+    if let Err(error) = delete_objects(store, &names).await {
+        tracing::warn!(%error, "effacement d'une part d'export");
+    }
 }
 
 /// Lit un objet en entier.

@@ -57,6 +57,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             files_dir: config.files_dir.clone(),
             store,
         },
+        common::consumer::BACKOFF,
     ));
 
     let listener = tokio::net::TcpListener::bind(&config.bind_addr).await?;

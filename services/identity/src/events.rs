@@ -80,8 +80,8 @@ impl EventHandler for Handler {
     }
 
     /// Efface les objets du seau ; objet absent, aucun échec.
-    async fn after_commit(&self, _envelope: &Envelope, objects: Vec<String>) {
-        export::delete_objects(&self.store, &objects).await;
+    async fn after_commit(&self, objects: Vec<String>) -> Result<(), BoxError> {
+        export::delete_objects(&self.store, &objects).await
     }
 }
 
