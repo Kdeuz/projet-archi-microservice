@@ -140,11 +140,11 @@ jetstream:
   streams:
     IDENTITY: { subjects: ["identity.>"], storage: file, retention: limits, max_age: 7d, duplicate_window: 2m }
     MEDIA: { subjects: ["media.>"], storage: file, retention: limits, max_age: 7d, duplicate_window: 2m }
-  durable_consumers:            # name = consuming service; dedup by processed_events
-    policy: { ack: explicit, ack_wait: 30s, max_deliver: 10, on_last_failure: "log error, then ack" }
+  durable_consumers:            # name = consuming service; dedup by processed_events; out-of-database effects via pending_effects (ADR-0005)
+    policy: { ack: explicit, ack_wait: 30s, max_deliver: unlimited, on_failure: "nak, delay doubles from 1s to 60s, never ack" }   # ADR-0005
     identity: { streams: [MEDIA], filter: ["media.file.stored", "media.export.part_ready"] }
     media: { streams: [IDENTITY], filter: ["identity.user.deleted", "identity.file.released", "identity.export.requested", "identity.export.parts_ready"] }
-  ephemeral_consumers:          # gateway has no database; effects are idempotent; session.check covers restarts
+  ephemeral_consumers:          # gateway has no database; effects are idempotent; rpc.identity.session.check covers restarts
     gateway: { streams: [IDENTITY], deliver: new, filter: ["identity.presence.chosen", "identity.session.revoked", "identity.user.deleted"] }
   object_store:
     export-parts: { max_age: 72h, object_name: "<export_id>/<part>.csv" }
@@ -161,15 +161,15 @@ events:
   media.file.stored:            { file_id: uuid, owner_id: uuid, purpose: file_purpose, ticket_id: "uuid | null", export_id: "uuid | null", size_bytes: int }
   # identity writes its own export parts in process and records them in export_parts directly
 
-nats_core:
+nats_core:                      # no subject here may fall under a stream subject (ADR-0006)
   gateway.presence.changed:     { user_id: uuid, status: presence_status, occurred_at: datetime }   # status as seen by others
-  identity.session.check:       { responder: identity, request: { session_id: uuid }, reply: { active: bool, chosen_presence: presence_status }, timeout: 500ms,
+  rpc.identity.session.check:   { responder: identity, request: { session_id: uuid }, reply: { active: bool, chosen_presence: presence_status }, timeout: 500ms,
                                   on_timeout: "gateway closes the WebSocket with 1013 and publishes no presence" }
   delivery.<user_id>:           { body: websocket_server_frame }   # published by core from E02
 
 websocket:
   path: /ws
-  auth: access_token cookie; Origin must equal the web origin; identity.session.check at open
+  auth: access_token cookie; Origin must equal the web origin; rpc.identity.session.check at open
   frame: { type: string, data: object }
   server_to_client:
     presence.self: { chosen: presence_status, effective: presence_status }

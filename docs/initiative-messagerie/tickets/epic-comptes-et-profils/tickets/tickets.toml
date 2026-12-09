@@ -2,7 +2,7 @@
 # L'ordre des tables est l'ordre de construction. Un `id` n'est jamais réutilisé.
 # Règle de découpage : chaque story est backend ou frontend, jamais les deux.
 # Une story frontend dépend de la story backend dont elle consomme le contrat.
-# Deux voies : backend (1, 3, 5, 7, 9, 10) et frontend (2, 4, 6, 8, 11). Dans chaque voie, les stories touchent le même code et s'enchaînent.
+# Deux voies : backend (1, 3, 5, 7, 9, 10, 12, 13, 14) et frontend (2, 4, 6, 8, 11). Dans chaque voie, les stories touchent le même code et s'enchaînent.
 
 [[entry]]
 id = 1
@@ -205,6 +205,72 @@ references = [
 after = [9]
 hitl = false
 risk = "medium"
+refine = true
+
+[[entry]]
+id = 12
+type = "story"
+title = "Backend : consommateur sans perte"
+description = "Un événement dont le traitement échoue n'est jamais accusé ni perdu, et un effet hors base (fichier du volume dans `media`, objet du seau `export-parts` dans `identity`) finit par avoir lieu, même après un arrêt brutal. Elle applique ADR-0005 : `Nak` exponentiel plafonné à 60 s sans limite de livraisons, table `pending_effects` et son rejeu dans `common::consumer`."
+verify = "`cargo test -p common`, `-p identity` et `-p media` sont verts : un échec de `handle` au-delà de 10 livraisons n'est pas accusé ; un `after_commit` qui échoue est rejoué ; PostgreSQL arrêté plus de 60 s pendant un traitement, l'événement s'applique au retour de la base ; un arrêt simulé entre commit et `after_commit` finit par effacer le fichier. La valeur « sans limite » de `max_deliver` dans `async-nats` est citée avec sa source."
+covers = ["E01-REQ-42"]
+context = [
+  "docs/adr/ADR-0005-consommateur-sans-perte.md",
+  "docs/initiative-messagerie/tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/arch-epic-comptes-et-profils.md",
+  "docs/initiative-messagerie/tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/contract.yaml",
+]
+references = [
+  "adr — docs/adr/ADR-0005-consommateur-sans-perte.md",
+  "architecture — docs/initiative-messagerie/tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/arch-epic-comptes-et-profils.md (AD-19, tables communes)",
+  "architecture — docs/initiative-messagerie/tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/contract.yaml (jetstream.durable_consumers)",
+]
+notes = ["Reprend deux entrées de deferred-work.md : abandon après 10 livraisons (story 5) et effet `after_commit` perdu entre commit et effet (story 10)."]
+after = [10]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 13
+type = "story"
+title = "Backend : sujets NATS core hors des flux"
+description = "`gateway` vérifie la session d'un WebSocket par `rpc.identity.session.check`, que le flux `IDENTITY` ne capte plus, et ferme en `1013` dès qu'aucun répondeur n'existe. Elle applique ADR-0006 dans `identity` et `gateway`."
+verify = "`cargo test -p gateway` et `-p identity` sont verts : une ouverture de WebSocket n'ajoute aucun message au flux `IDENTITY` ; sans `identity`, le WebSocket ferme en `1013` avant 500 ms ; une session révoquée ferme toujours en `4003`."
+covers = ["E01-REQ-18", "E01-REQ-41"]
+context = [
+  "docs/adr/ADR-0006-sujets-nats-core-hors-des-flux.md",
+  "docs/initiative-messagerie/tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/arch-epic-comptes-et-profils.md",
+  "docs/initiative-messagerie/tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/contract.yaml",
+]
+references = [
+  "adr — docs/adr/ADR-0006-sujets-nats-core-hors-des-flux.md",
+  "architecture — docs/initiative-messagerie/tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/arch-epic-comptes-et-profils.md (AD-19, AD-26)",
+  "architecture — docs/initiative-messagerie/tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/contract.yaml (nats_core)",
+]
+notes = ["Reprend l'entrée de deferred-work.md sur le flux `IDENTITY` qui capte `identity.session.check` (story 7)."]
+after = [12]
+hitl = false
+risk = "low"
+refine = true
+
+[[entry]]
+id = 14
+type = "spike"
+title = "Spike : temps de réponse sans fuite de compte"
+description = "Mesurer si `POST /password-resets` et `POST /verification-emails` révèlent par leur temps de réponse qu'un e-mail a un compte (AD-24). Le spike rend les chiffres et un verdict ; un écart exploitable part chez Winston avant toute story de correctif."
+verify = "Latences p50 et p95 des deux routes, branche « compte existant » contre branche « compte absent », sur la pile `compose`, avec le nombre de requêtes et la commande de mesure ; verdict écrit : écart exploitable ou non."
+covers = ["E01-REQ-04", "E01-REQ-15"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/arch-epic-comptes-et-profils.md",
+  "docs/initiative-messagerie/tickets/epic-comptes-et-profils/tickets/story-backend-mot-de-passe-et-e-mail-plan.md",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/arch-epic-comptes-et-profils.md (AD-24)",
+]
+notes = ["Reprend l'entrée de deferred-work.md sur l'écart de temps de réponse (story 3). Les deux routes n'écrivent `email_tokens` et `outbound_emails` que sur la branche d'un compte."]
+after = [13]
+hitl = false
+risk = "low"
 refine = true
 
 [[entry]]

@@ -2,11 +2,11 @@
 title: "Messagerie — Arch-spine de l'initiative"
 template: arch-spine
 label: "Architecture Spine"
-version: 1.0.0
+version: 1.1.0
 category: delivery
 status: final
 created: "2026-12-08"
-updated: "2026-12-08"
+updated: "2026-12-09"
 sources:
   - AGENTS.md
   - docs/README.md
@@ -216,7 +216,9 @@ Seul composant probabiliste : le `classifier`. Aucun LLM, aucun RAG, aucun outil
 - **Rule:** un service écrit chaque événement dans sa table outbox, dans la transaction du changement. Un relais, dans le processus de ce service, publie l'outbox vers NATS JetStream.
 - **Rule:** le relais se réveille par `LISTEN/NOTIFY` après chaque commit. Un balayage de l'outbox, chaque seconde, rattrape une notification perdue.
 - **Rule:** chaque consommateur ignore un `id` d'événement déjà traité. Les livraisons vers `gateway` et les requêtes de score passent par NATS core, sans persistance.
-- **Why:** JetStream livre au moins une fois, et un relais d'outbox peut publier deux fois ([veille front et bus](../../veille/pile-front-et-bus.md)). Le réveil par `LISTEN/NOTIFY` garde le relais hors du budget de OKR-1. Voir [ADR-0002](../../adr/ADR-0002-bus-nats-et-outbox.md).
+- **Rule:** une requête NATS core prend le sujet `rpc.<service>.<nom>`. Aucun sujet NATS core ne tombe sous le sujet d'un flux JetStream.
+- **Rule:** un consommateur n'accuse jamais un événement dont le traitement échoue. Un effet hors base se note en base avec l'événement, puis se rejoue jusqu'à réussite.
+- **Why:** JetStream livre au moins une fois, et un relais d'outbox peut publier deux fois ([veille front et bus](../../veille/pile-front-et-bus.md)). Le réveil par `LISTEN/NOTIFY` garde le relais hors du budget de OKR-1. Voir [ADR-0002](../../adr/ADR-0002-bus-nats-et-outbox.md), [ADR-0005](../../adr/ADR-0005-consommateur-sans-perte.md) et [ADR-0006](../../adr/ADR-0006-sujets-nats-core-hors-des-flux.md).
 
 ### AD-7 — Jetons émis par `identity`
 

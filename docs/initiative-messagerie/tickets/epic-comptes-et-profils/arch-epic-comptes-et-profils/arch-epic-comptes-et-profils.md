@@ -2,11 +2,11 @@
 title: "Comptes et profils — Arch-epic de E01"
 template: arch-epic
 label: "Epic Technical Design"
-version: 1.1.0
+version: 1.2.0
 category: delivery
 status: final
 created: "2026-12-08"
-updated: "2026-12-08"
+updated: "2026-12-09"
 companions:
   - contract.yaml
 sources:
@@ -17,6 +17,8 @@ sources:
   - docs/adr/ADR-0002-bus-nats-et-outbox.md
   - docs/adr/ADR-0003-jetons-et-session.md
   - docs/adr/ADR-0004-pile-technique.md
+  - docs/adr/ADR-0005-consommateur-sans-perte.md
+  - docs/adr/ADR-0006-sujets-nats-core-hors-des-flux.md
   - docs/veille/pile-backend-rust.md
   - docs/veille/pile-front-et-bus.md
   - docs/veille/proxy-crates-email.md
@@ -66,7 +68,7 @@ Le contrat lisible par machine est [contract.yaml](contract.yaml). Il fixe les r
 
 **Enveloppe d'événement.** Champs du spine : `id` (UUIDv7), `type` (égal au sujet), `version` (entier, 1 au départ), `occurred_at`, `producer`, `data`. Le relais publie avec l'en-tête `Nats-Msg-Id` égal à `id`.
 
-**Flux JetStream.** Un flux par service producteur : `IDENTITY` sur `identity.>`, `MEDIA` sur `media.>`. E02 ajoute `CORE` sur `core.>`. Chaque flux : stockage fichier, rétention par limites, âge maximal 7 jours, fenêtre de dédoublonnage 2 minutes (défaut NATS). Chaque service à base ouvre un consommateur durable nommé d'après lui, avec accusé explicite, `ack_wait` 30 s et `max_deliver` 10. Au dixième échec, le consommateur journalise une erreur et accuse le message.
+**Flux JetStream.** Un flux par service producteur : `IDENTITY` sur `identity.>`, `MEDIA` sur `media.>`. E02 ajoute `CORE` sur `core.>`. Chaque flux : stockage fichier, rétention par limites, âge maximal 7 jours, fenêtre de dédoublonnage 2 minutes (défaut NATS). Chaque service à base ouvre un consommateur durable nommé d'après lui, avec accusé explicite et `ack_wait` 30 s. Il n'a pas de limite de livraisons et n'accuse jamais un échec : le délai de `Nak` double de 1 s à 60 s au plus ([ADR-0005](../../../../adr/ADR-0005-consommateur-sans-perte.md)). Aucun sujet NATS core ne tombe sous le sujet d'un flux ([ADR-0006](../../../../adr/ADR-0006-sujets-nats-core-hors-des-flux.md)).
 
 **Jeton d'accès.** JWT EdDSA (Ed25519), en-tête `kid`. Revendications : `iss` = `identity`, `aud` = `messagerie`, `sub` = `user_id`, `sid` = `session_id`, `iat`, `exp` (`iat` + 900 s). Aucun pseudo dans le jeton : il change. La crate `common` vérifie le jeton avec les clés publiques de `IDENTITY_JWT_PUBLIC_KEYS` (liste `kid=clé`), pour permettre une rotation.
 
@@ -113,7 +115,7 @@ Le contrat lisible par machine est [contract.yaml](contract.yaml). Il fixe les r
 | `<service>.export.part_ready` | chaque service exporteur autre que `identity` | `identity` |
 | `media.file.stored` | `media` | `identity` (puis `core` en E03, E04, E07) |
 
-**NATS core** : signal `gateway.presence.changed` ; requête `identity.session.check`, à laquelle `identity` répond ; livraisons `delivery.<user_id>`.
+**NATS core** : signal `gateway.presence.changed` ; requête `rpc.identity.session.check`, à laquelle `identity` répond ; livraisons `delivery.<user_id>`.
 
 **WebSocket** (`/ws`). Trame JSON `{ "type", "data" }`. Serveur vers client en E01 : `presence.self`. Client vers serveur : `activity`. Codes de fermeture : `1013` session non vérifiable (le client réessaie), `4001` jeton expiré, `4003` session fermée ou compte supprimé. E02 ajoute les autres types d'événements.
 
@@ -125,6 +127,7 @@ Migrations dans `services/<service>/migrations/`, en avant seulement (spine). En
 
 - `outbox_events` : `id uuid pk`, `subject text`, `payload jsonb`, `created_at timestamptz`, `published_at timestamptz null`. Index partiel sur `created_at` où `published_at is null`. Le relais purge les lignes publiées depuis plus de 7 jours.
 - `processed_events` : `event_id uuid pk`, `processed_at timestamptz`. Purge après 7 jours, l'âge maximal des flux.
+- `pending_effects` : `event_id uuid pk`, `done jsonb`, `created_at timestamptz`. Le consommateur y note l'effet hors base d'un événement, dans la transaction de `processed_events`. Il supprime la ligne quand l'effet a réussi, et rejoue chaque minute les lignes de plus d'une minute ([ADR-0005](../../../../adr/ADR-0005-consommateur-sans-perte.md)).
 
 **Base `identity`** :
 
@@ -183,6 +186,8 @@ erDiagram
     timestamptz requested_at
     timestamptz deadline_at
     uuid file_id
+    timestamptz ready_at "départ de la rétention de 7 jours"
+    timestamptz retried_at "republication unique à mi-délai"
   }
   EXPORT_PARTS {
     uuid export_id PK, FK
@@ -195,16 +200,19 @@ erDiagram
 - Index uniques partiels : `lower(email)` et `username`, où la colonne n'est pas nulle. La suppression met ces colonnes à `null` et libère le pseudo et l'e-mail (E01-REQ-43).
 - `username` est stocké tel quel : la forme admise est déjà en minuscules (E01-REQ-07).
 - `export_parts` a pour clé primaire `(export_id, part)` : une part reçue deux fois ne compte qu'une fois.
+- `exports.ready_at` reçoit l'heure du passage à `ready` : les 7 jours de rétention du ZIP partent de là. `exports.retried_at` note la republication de la demande à mi-délai : elle n'a lieu qu'une fois.
+- Index unique partiel sur `exports.user_id` où `status` vaut `requested` ou `assembling` : au plus un export en cours par utilisateur.
 - `identity` purge une ligne de `outbound_emails` 7 jours après son envoi.
 - Gabarits d'e-mail : `verify_email`, `account_exists_notice`, `reset_password`, `change_password`, `change_email`, `email_changed_notice`, `export_ready`.
 
 **Base `media`** :
 
 - `files` : `id uuid pk`, `owner_id uuid`, `purpose text` (`avatar`, `export`), `content_type text`, `size_bytes bigint`, `ticket_id uuid null`, `export_id uuid null`, `created_at`. Le fichier vit sur le volume à `/data/files/<id>`.
-- Index unique partiel sur `ticket_id` où il n'est pas nul : chaque billet d'envoi sert une fois. Un ZIP d'export n'a pas de billet.
+- `used_tickets` : `jti uuid pk`, `expires_at timestamptz`. `media` y écrit le `jti` d'un billet `upload` dans la transaction qui crée la ligne `files` ; un `jti` déjà présent refuse l'envoi. La ligne survit à l'effacement du fichier par `identity.file.released` ou `identity.user.deleted`, jusqu'à `expires_at` : un billet ne sert donc qu'une fois (AD-10). La même transaction purge les lignes expirées.
+- Index unique partiel sur `files.ticket_id` où il n'est pas nul. Il double `used_tickets` tant que le fichier existe, sans tenir seul l'usage unique. Un ZIP d'export n'a pas de billet.
 - Index unique partiel sur `export_id` où `purpose = 'export'` : un export produit un seul ZIP.
 
-**Ordre des migrations.** `identity` : tables communes, puis `users`, `sessions`, `email_tokens`, `outbound_emails`, `exports`, `export_parts`. `media` : tables communes, puis `files`. Aucune donnée à migrer : produit neuf. Retour arrière : une migration corrective en avant.
+**Ordre des migrations.** `identity` : tables communes, puis `users`, `sessions`, `email_tokens`, `outbound_emails`, `exports`, `export_parts`. `media` : tables communes, puis `files`, `used_tickets`. Aucune donnée à migrer : produit neuf. Retour arrière : une migration corrective en avant.
 
 ## Component and state flows
 
@@ -255,7 +263,7 @@ Le pseudo pris reçoit un refus explicite (E01-REQ-05) : il est public. L'e-mail
 - `gateway` ferme en `4003` chaque WebSocket dont le jeton porte un `sid` révoqué.
 - Un jeton d'accès déjà émis reste valable jusqu'à son expiration (15 minutes au plus) pour HTTP. C'est le coût accepté par [ADR-0003](../../../../adr/ADR-0003-jetons-et-session.md).
 
-**Ouverture d'un WebSocket.** `gateway` vérifie le jeton et l'en-tête `Origin`. Puis `gateway` envoie `identity.session.check` avec le `sid`, délai 500 ms. `identity` répond `active` et l'état choisi. Une session inactive ferme le WebSocket en `4003`. Sans réponse, `gateway` ferme en `1013` et le client réessaie. Un redémarrage de `gateway` ne perd donc aucune révocation : chaque nouvelle connexion revérifie sa session.
+**Ouverture d'un WebSocket.** `gateway` vérifie le jeton et l'en-tête `Origin`. Puis `gateway` envoie `rpc.identity.session.check` avec le `sid`, délai 500 ms. `identity` répond `active` et l'état choisi. Une session inactive ferme le WebSocket en `4003`. Sans réponse, `gateway` ferme en `1013` et le client réessaie. Un redémarrage de `gateway` ne perd donc aucune révocation : chaque nouvelle connexion revérifie sa session.
 
 **Changement d'e-mail** (E01-REQ-19 à 22). `identity` envoie le lien à la nouvelle adresse. À la confirmation, `identity` remplace l'e-mail et écrit `email_changed_notice` vers l'ancienne adresse, dans la même transaction. Une adresse prise entre la demande et la confirmation répond `409 email_taken`.
 
@@ -343,7 +351,7 @@ flowchart LR
 ```
 
 - `gateway` tient en mémoire, par utilisateur : l'état choisi, les connexions ouvertes, l'instant de la dernière activité.
-- `gateway` reçoit l'état choisi dans la réponse à `identity.session.check`. Ensuite, `identity.presence.chosen` le tient à jour. Tant que `gateway` ne connaît pas l'état choisi, il ne publie rien pour cet utilisateur : un état masqué ne fuit jamais (E01-REQ-31).
+- `gateway` reçoit l'état choisi dans la réponse à `rpc.identity.session.check`. Ensuite, `identity.presence.chosen` le tient à jour. Tant que `gateway` ne connaît pas l'état choisi, il ne publie rien pour cet utilisateur : un état masqué ne fuit jamais (E01-REQ-31).
 - Le client envoie `activity` au plus une fois par minute, après une saisie ou un mouvement de l'utilisateur.
 - Quand l'état effectif change, `gateway` publie `gateway.presence.changed` sur NATS core et livre `presence.self` aux connexions de l'utilisateur. L'état publié est celui que les autres voient : un `offline` choisi apparaît `offline`.
 - En E01, aucun service ne consomme `gateway.presence.changed` : aucun autre utilisateur ne reçoit la présence (E01-REQ-45). À partir de E02, `core` calcule les destinataires (AD-3).
@@ -360,7 +368,7 @@ flowchart LR
 - deux `part_ready` simultanés : un seul `identity.export.parts_ready` ;
 - `GET /avatars/{file_id}` sur un ZIP d'export : `404` ;
 - WebSocket ouvert avec un `sid` révoqué : fermeture `4003` ;
-- `identity.session.check` sans réponse : aucune présence publiée ;
+- `rpc.identity.session.check` sans réponse : aucune présence publiée ;
 - compte supprimé : pseudo et e-mail réutilisables, fichiers effacés dans `media`.
 
 ## Invariants and decisions
@@ -372,6 +380,8 @@ flowchart LR
 - **Rule:** chaque service producteur a un flux JetStream sur `<service>.>`, avec âge maximal de 7 jours.
 - **Rule:** le relais publie chaque événement avec `Nats-Msg-Id` égal à son `id`.
 - **Rule:** un consommateur à base écrit l'`id` dans `processed_events`, dans la transaction de son effet. `gateway`, sans base, ne consomme que des événements dont l'effet est idempotent.
+- **Rule:** un consommateur durable n'accuse jamais un échec de traitement. Un effet hors base s'écrit dans `pending_effects`, puis se rejoue jusqu'à réussite ([ADR-0005](../../../../adr/ADR-0005-consommateur-sans-perte.md)).
+- **Rule:** une requête NATS core prend le sujet `rpc.<service>.<nom>`, hors de tout flux ([ADR-0006](../../../../adr/ADR-0006-sujets-nats-core-hors-des-flux.md)).
 
 ### AD-20 — Jeton d'accès EdDSA
 
@@ -428,8 +438,8 @@ flowchart LR
 - **Prevents:** une présence calculée dans deux services ; un battement qui inonde le bus ; un état masqué qui fuit.
 - **Rule:** `gateway` calcule l'état effectif selon le diagramme de [Component and state flows](#component-and-state-flows). Durée d'inactivité : 5 min.
 - **Rule:** `gateway` publie `gateway.presence.changed` seulement quand l'état vu par les autres change.
-- **Rule:** `identity` détient l'état choisi. `gateway` le reçoit par `identity.session.check`, puis par `identity.presence.chosen`. Sans état choisi connu, `gateway` ne publie rien.
-- **Rule:** `gateway` vérifie la session par `identity.session.check` à chaque ouverture de WebSocket.
+- **Rule:** `identity` détient l'état choisi. `gateway` le reçoit par `rpc.identity.session.check`, puis par `identity.presence.chosen`. Sans état choisi connu, `gateway` ne publie rien.
+- **Rule:** `gateway` vérifie la session par `rpc.identity.session.check` à chaque ouverture de WebSocket.
 
 ### AD-27 — Avatar lisible par tout utilisateur connecté
 

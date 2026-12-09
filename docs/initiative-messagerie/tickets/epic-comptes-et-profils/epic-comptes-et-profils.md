@@ -112,6 +112,8 @@ Règles tranchées par le porteur du produit le 2026-12-08 (voir Notes). Les bor
 - adr — docs/adr/ADR-0002-bus-nats-et-outbox.md
 - adr — docs/adr/ADR-0003-jetons-et-session.md
 - adr — docs/adr/ADR-0004-pile-technique.md
+- adr — docs/adr/ADR-0005-consommateur-sans-perte.md
+- adr — docs/adr/ADR-0006-sujets-nats-core-hors-des-flux.md
 
 ## Notes
 
@@ -134,3 +136,4 @@ Règles tranchées par le porteur du produit le 2026-12-08 (voir Notes). Les bor
 - Decision: 2026-12-08 — La story 1 configure toutes les routes Caddy de `web`, pour que les stories 2, 5 et 7 ne touchent pas le même fichier.
 - Decision: 2026-12-08 — Seule la story 1 est détaillée à l'inception. Les autres restent des entrées à détailler au démarrage.
 - Open question: `ux-epic` de E01 (Sally, `bmad-agent-ux-designer`) en suspens, ni accepté ni refusé. Sans lui, les stories frontend 2, 4, 6, 8 et 11 laissent les écrans au développeur. Porteur du produit, avant le démarrage de la story 2.
+- Decision: 2026-12-09 — Travail différé repris après la story 10, dans la voie backend : story 12 (consommateur sans perte, ADR-0005), story 13 (sujets NATS core hors des flux, ADR-0006), spike 14 (temps de réponse, AD-24). Le spike mesure d'abord, car AD-24 ne fixe aucun seuil ; un écart exploitable part chez Winston avant toute story de correctif. `deferred-work.md` vidé des quatre entrées reprises.
