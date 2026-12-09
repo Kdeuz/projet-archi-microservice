@@ -133,7 +133,7 @@ Un seul epic définit chaque nom : son epic propriétaire, le premier à le cons
 |---|---|---|---|
 | **Utilisateur** | Compte d'une personne. | actif, supprimé | E01 |
 | **Profil** | Pseudo global, avatar, présence d'un utilisateur. | en ligne, absent, ne pas déranger, hors ligne | E01 |
-| **Amitié** | Lien accepté entre deux utilisateurs. | demandée, acceptée, refusée, annulée | E02 |
+| **Amitié** | Lien accepté entre deux utilisateurs. | demandée, acceptée, refusée, annulée, retirée | E02 |
 | **Blocage** | Refus de contact d'un utilisateur envers un autre. | actif, levé | E02 |
 | **Espace** | Serveur ou groupe privé. Il porte des membres, des droits et une personnalisation. | actif, supprimé | E03 |
 | **Conversation** | Lieu des messages : MP, groupe privé ou salon. Un MP est une conversation hors espace. Y ont accès : les deux participants d'un MP, les membres d'un groupe privé, les membres d'un serveur que leurs droits autorisent sur le salon. | active, supprimée | E02 |

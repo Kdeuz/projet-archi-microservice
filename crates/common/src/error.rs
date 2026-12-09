@@ -27,6 +27,11 @@ pub enum ProblemCode {
     ExportNotReady,
     ExportUnavailable,
     NotFound,
+    DmRefused,
+    FriendRequestRefused,
+    AlreadyFriends,
+    RequestPending,
+    CannotTargetSelf,
 }
 
 impl ProblemCode {
@@ -50,20 +55,32 @@ impl ProblemCode {
             Self::ExportNotReady => "export_not_ready",
             Self::ExportUnavailable => "export_unavailable",
             Self::NotFound => "not_found",
+            Self::DmRefused => "dm_refused",
+            Self::FriendRequestRefused => "friend_request_refused",
+            Self::AlreadyFriends => "already_friends",
+            Self::RequestPending => "request_pending",
+            Self::CannotTargetSelf => "cannot_target_self",
         }
     }
 
     pub fn status(self) -> StatusCode {
         match self {
-            Self::ValidationFailed | Self::InvalidUsername | Self::InvalidPassword => {
-                StatusCode::UNPROCESSABLE_ENTITY
-            }
-            Self::UsernameTaken | Self::EmailTaken | Self::ExportNotReady => StatusCode::CONFLICT,
+            Self::ValidationFailed
+            | Self::InvalidUsername
+            | Self::InvalidPassword
+            | Self::CannotTargetSelf => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::UsernameTaken
+            | Self::EmailTaken
+            | Self::ExportNotReady
+            | Self::AlreadyFriends
+            | Self::RequestPending => StatusCode::CONFLICT,
             Self::InvalidCredentials | Self::Unauthenticated => StatusCode::UNAUTHORIZED,
             Self::AccountUnverified
             | Self::PasswordIncorrect
             | Self::TicketInvalid
-            | Self::Forbidden => StatusCode::FORBIDDEN,
+            | Self::Forbidden
+            | Self::DmRefused
+            | Self::FriendRequestRefused => StatusCode::FORBIDDEN,
             Self::LinkInvalid | Self::ExportUnavailable => StatusCode::GONE,
             Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
             Self::FileTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
@@ -92,6 +109,11 @@ impl ProblemCode {
             Self::ExportNotReady => "Export not ready",
             Self::ExportUnavailable => "Export unavailable",
             Self::NotFound => "Not found",
+            Self::DmRefused => "DM refused",
+            Self::FriendRequestRefused => "Friend request refused",
+            Self::AlreadyFriends => "Already friends",
+            Self::RequestPending => "Request pending",
+            Self::CannotTargetSelf => "Cannot target self",
         }
     }
 }

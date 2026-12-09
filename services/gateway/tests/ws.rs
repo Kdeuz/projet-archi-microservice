@@ -279,3 +279,67 @@ async fn open_adds_no_message_to_the_identity_stream() {
         async_nats::jetstream::stream::LastRawMessageErrorKind::NoMessageFound
     );
 }
+
+/// Les gateways des autres tests répondent aussi : on lit toutes les réponses reçues en 400 ms.
+async fn presence_replies(h: &Harness, ids: &[Uuid]) -> Vec<serde_json::Value> {
+    use futures_util::StreamExt;
+    let inbox = h.nats.new_inbox();
+    let mut sub = h.nats.subscribe(inbox.clone()).await.unwrap();
+    h.nats.flush().await.unwrap();
+    h.nats
+        .publish_with_reply(
+            "rpc.gateway.presence.query",
+            inbox,
+            json!({ "user_ids": ids }).to_string().into(),
+        )
+        .await
+        .unwrap();
+    let mut out = vec![];
+    while let Ok(Some(m)) = tokio::time::timeout(Duration::from_millis(400), sub.next()).await {
+        out.push(serde_json::from_slice(&m.payload).unwrap());
+    }
+    out
+}
+
+#[tokio::test]
+async fn delivery_reaches_every_ready_socket_of_the_user_and_nobody_else() {
+    let h = Harness::start(300).await;
+    let (user, sid) = h.session(Status::Online);
+    let (other, other_sid) = h.session(Status::Online);
+    let mut a = h.connect(user, sid).await;
+    let mut b = h.connect(user, sid).await;
+    let mut o = h.connect(other, other_sid).await;
+    expect_self(&mut a, "online", "online").await;
+    expect_self(&mut b, "online", "online").await;
+    expect_self(&mut o, "online", "online").await;
+
+    let body = json!({ "type": "friendship.updated", "data": { "status": "accepted" } });
+    h.nats
+        .publish(format!("delivery.{user}"), body.to_string().into())
+        .await
+        .unwrap();
+    h.nats
+        .publish("delivery.not-a-uuid", body.to_string().into())
+        .await
+        .unwrap();
+    assert_eq!(frame(&mut a).await, body);
+    assert_eq!(frame(&mut b).await, body);
+    expect_silence(&mut o).await;
+}
+
+#[tokio::test]
+async fn presence_responder_answers_published_status_and_offline_for_unknown() {
+    let h = Harness::start(300).await;
+    let (user, sid) = h.session(Status::Dnd);
+    let mut ws = h.connect(user, sid).await;
+    expect_self(&mut ws, "dnd", "dnd").await;
+    let unknown = Uuid::now_v7();
+
+    let replies = presence_replies(&h, &[user, unknown]).await;
+    let statuses: Vec<_> = replies
+        .iter()
+        .flat_map(|r| r["statuses"].as_array().unwrap().clone())
+        .collect();
+    assert!(statuses.contains(&json!({ "user_id": user, "status": "dnd" })));
+    assert!(statuses.contains(&json!({ "user_id": unknown, "status": "offline" })));
+}

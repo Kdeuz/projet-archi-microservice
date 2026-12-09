@@ -244,6 +244,30 @@ impl Registry {
     pub fn user_count(&self) -> usize {
         self.users.lock().unwrap().len()
     }
+
+    /// `delivery.<user_id>` : envoie la trame à chaque connexion prête et non révoquée du compte.
+    pub fn deliver(&self, user_id: Uuid, frame: &str) {
+        let users = self.users.lock().unwrap();
+        if let Some(entry) = users.get(&user_id) {
+            for conn in entry.conns.values().filter(|c| c.ready && !c.revoked) {
+                let _ = conn.tx.send(Outbound::Frame(frame.to_owned()));
+            }
+        }
+    }
+
+    /// État vu par les autres : le dernier état publié, `offline` sans entrée ni publication.
+    pub fn statuses(&self, ids: &[Uuid]) -> Vec<(Uuid, Status)> {
+        let users = self.users.lock().unwrap();
+        ids.iter()
+            .map(|id| {
+                let status = users
+                    .get(id)
+                    .and_then(|e| e.published)
+                    .unwrap_or(Status::Offline);
+                (*id, status)
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -479,5 +503,48 @@ mod tests {
         f.reg.revoke(&[s1]);
         assert_eq!(rx1.try_recv().unwrap(), Outbound::Close(4003));
         assert!(rx2.try_recv().is_err());
+    }
+
+    #[test]
+    fn deliver_reaches_ready_connections_only() {
+        let f = Fixture::new();
+        let mut a = f.connect(Status::Online);
+        let mut b = f.connect(Status::Online);
+        let (tx, mut pending_rx) = unbounded_channel();
+        f.reg
+            .register_pending(f.user, Uuid::now_v7(), Uuid::now_v7(), tx, f.t0);
+        a.frames();
+        b.frames();
+        f.reg.deliver(f.user, "x");
+        f.reg.deliver(Uuid::now_v7(), "y");
+        assert_eq!(a.frames(), vec!["x".to_owned()]);
+        assert_eq!(b.frames(), vec!["x".to_owned()]);
+        assert!(pending_rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn deliver_skips_revoked_connections() {
+        let f = Fixture::new();
+        let sid = Uuid::now_v7();
+        let (tx, mut rx) = unbounded_channel();
+        let id = Uuid::now_v7();
+        f.reg.register_pending(f.user, id, sid, tx, f.t0);
+        f.reg.mark_ready(f.user, id, Status::Online, f.t0);
+        f.reg.revoke(&[sid]);
+        while rx.try_recv().is_ok() {}
+        f.reg.deliver(f.user, "x");
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn statuses_are_published_state_else_offline() {
+        let f = Fixture::new();
+        let other = Uuid::now_v7();
+        assert_eq!(f.reg.statuses(&[f.user]), vec![(f.user, Status::Offline)]);
+        let _c = f.connect(Status::Dnd);
+        assert_eq!(
+            f.reg.statuses(&[f.user, other]),
+            vec![(f.user, Status::Dnd), (other, Status::Offline)]
+        );
     }
 }

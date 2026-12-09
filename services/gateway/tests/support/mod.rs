@@ -99,6 +99,11 @@ impl Harness {
         let messages = events::open(&js).await.unwrap();
         tokio::spawn(events::consume(messages, registry.clone()));
         tokio::spawn(gateway::run_publisher(nats.clone(), changes_rx));
+        tokio::spawn(gateway::run_delivery(nats.clone(), registry.clone()));
+        tokio::spawn(gateway::run_presence_responder(
+            nats.clone(),
+            registry.clone(),
+        ));
         tokio::spawn(gateway::run_sweeper(registry));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();

@@ -1,4 +1,4 @@
-# Pile de base : `web` (Caddy), `postgres`, `nats`, `mailpit`, `identity`, `media`, `gateway`.
+# Pile de base : `web` (Caddy), `postgres`, `nats`, `mailpit`, `identity`, `media`, `core`, `gateway`.
 name: messagerie
 
 services:
@@ -9,6 +9,7 @@ services:
     environment:
       IDENTITY_UPSTREAM: ${IDENTITY_UPSTREAM:-identity:8080}
       MEDIA_UPSTREAM: ${MEDIA_UPSTREAM:-media:8080}
+      CORE_UPSTREAM: ${CORE_UPSTREAM:-core:8080}
       GATEWAY_UPSTREAM: ${GATEWAY_UPSTREAM:-gateway:8080}
     volumes:
       - ./web/Caddyfile:/etc/caddy/Caddyfile:ro
@@ -117,6 +118,30 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "/usr/local/bin/media", "--healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 256m
+    cpus: 1
+    restart: unless-stopped
+
+  core:
+    build:
+      context: .
+      dockerfile: services/core/Dockerfile
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-messagerie}:${POSTGRES_PASSWORD}@postgres:5432/core
+      BIND_ADDR: 0.0.0.0:8080
+      NATS_URL: nats://nats:4222
+      IDENTITY_JWT_PUBLIC_KEYS: ${IDENTITY_JWT_PUBLIC_KEYS:?générer une clé, voir .env.example}
+      RUST_LOG: ${RUST_LOG:-info}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/core", "--healthcheck"]
       interval: 5s
       timeout: 3s
       retries: 10

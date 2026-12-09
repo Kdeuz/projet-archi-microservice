@@ -6,7 +6,10 @@ use std::{
 };
 
 use axum::{Router, routing::get};
+use futures_util::StreamExt;
+use serde::Deserialize;
 use tokio::sync::mpsc::UnboundedReceiver;
+use uuid::Uuid;
 
 pub mod config;
 pub mod events;
@@ -18,6 +21,11 @@ use presence::{Change, Registry};
 use state::AppState;
 
 pub const PRESENCE_SUBJECT: &str = "gateway.presence.changed";
+/// Livraisons de `core` : `delivery.<user_id>` (ADR-0006, AD-30).
+pub const DELIVERY_SUBJECT: &str = "delivery.*";
+/// Requête de présence de `core` (ADR-0006).
+pub const PRESENCE_QUERY_SUBJECT: &str = "rpc.gateway.presence.query";
+const RESUBSCRIBE: Duration = Duration::from_secs(5);
 
 pub fn router(state: AppState) -> Router {
     Router::new()
@@ -49,6 +57,70 @@ pub async fn run_publisher(client: async_nats::Client, mut changes: UnboundedRec
         {
             tracing::warn!(%error, "gateway.presence.changed non publié");
         }
+    }
+}
+
+/// Transmet chaque `delivery.<user_id>` aux WebSocket prêts de l'utilisateur. Identifiant invalide
+/// ou trame non UTF-8 : écartés. Abonnement perdu : nouvel essai après 5 s.
+pub async fn run_delivery(client: async_nats::Client, registry: Arc<Registry>) {
+    loop {
+        match client.subscribe(DELIVERY_SUBJECT).await {
+            Ok(mut sub) => {
+                while let Some(message) = sub.next().await {
+                    let user = message
+                        .subject
+                        .as_str()
+                        .rsplit('.')
+                        .next()
+                        .and_then(|t| Uuid::parse_str(t).ok());
+                    let (Some(user), Ok(frame)) = (user, std::str::from_utf8(&message.payload))
+                    else {
+                        tracing::warn!("delivery écartée : sujet ou trame invalide");
+                        continue;
+                    };
+                    registry.deliver(user, frame);
+                }
+                tracing::warn!("abonnement delivery.* perdu, nouvel essai");
+            }
+            Err(error) => tracing::warn!(%error, "abonnement delivery.* impossible"),
+        }
+        tokio::time::sleep(RESUBSCRIBE).await;
+    }
+}
+
+#[derive(Deserialize)]
+struct PresenceQuery {
+    user_ids: Vec<Uuid>,
+}
+
+/// Répond à `rpc.gateway.presence.query` : l'état vu par les autres de chaque utilisateur.
+pub async fn run_presence_responder(client: async_nats::Client, registry: Arc<Registry>) {
+    loop {
+        match client.subscribe(PRESENCE_QUERY_SUBJECT).await {
+            Ok(mut sub) => {
+                while let Some(message) = sub.next().await {
+                    let Some(reply) = message.reply else { continue };
+                    let Ok(query) = serde_json::from_slice::<PresenceQuery>(&message.payload)
+                    else {
+                        continue;
+                    };
+                    let statuses: Vec<_> = registry
+                        .statuses(&query.user_ids)
+                        .into_iter()
+                        .map(|(user_id, status)| {
+                            serde_json::json!({ "user_id": user_id, "status": status })
+                        })
+                        .collect();
+                    let body = serde_json::json!({ "statuses": statuses });
+                    if let Err(error) = client.publish(reply, body.to_string().into()).await {
+                        tracing::warn!(%error, "réponse de présence non publiée");
+                    }
+                }
+                tracing::warn!("abonnement de présence perdu, nouvel essai");
+            }
+            Err(error) => tracing::warn!(%error, "abonnement de présence impossible"),
+        }
+        tokio::time::sleep(RESUBSCRIBE).await;
     }
 }
 

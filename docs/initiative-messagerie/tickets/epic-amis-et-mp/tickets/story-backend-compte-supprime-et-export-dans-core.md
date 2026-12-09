@@ -78,3 +78,4 @@ Verify: sur la pile `compose`, avec `curl` : A et B échangent, A supprime son c
 
 - Decision: 2026-12-09 — La story change aussi `identity` (parts `core.*` attendues, consommateur de `core.export.part_ready`), touch point de l'epic. `after` pointe 1.12 (consommateur sans perte), dernière story qui touche ce code.
 - Risque haut : un auteur encore identifiable après suppression touche la vie privée (OQ-8). Contrôle en plus des critères : chercher en base `core`, après suppression, toute colonne qui porte encore le `user_id` du compte.
+- Durable consumer core on IDENTITY filters only identity.profile.updated since story 2.1. This story adds identity.user.deleted and identity.export.requested to the same durable: check that common::consumer's create_consumer accepts the changed filter on the existing durable, or update it, and update the contract note.

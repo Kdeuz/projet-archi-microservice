@@ -31,6 +31,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         async_nats::jetstream::new(nats.clone()),
         registry.clone(),
     ));
+    tokio::spawn(gateway::run_delivery(nats.clone(), registry.clone()));
+    tokio::spawn(gateway::run_presence_responder(
+        nats.clone(),
+        registry.clone(),
+    ));
     tokio::spawn(gateway::run_publisher(nats, changes_rx));
     tokio::spawn(gateway::run_sweeper(registry));
 

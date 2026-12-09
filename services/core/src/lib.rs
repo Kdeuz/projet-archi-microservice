@@ -1,0 +1,33 @@
+//! Service `core` : amis, blocage, MP (stories suivantes), flux `CORE`. La bibliothèque s'appelle
+//! `core_service` : une lib `core` masquerait le `core` de Rust.
+
+use axum::{Router, routing::get};
+use common::{Problem, ProblemCode};
+
+pub mod blocks;
+pub mod config;
+pub mod delivery;
+pub mod friends;
+pub mod pairs;
+pub mod presence;
+pub mod profiles;
+pub mod state;
+
+use state::AppState;
+
+/// Migrations du service, embarquées dans le binaire.
+pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
+/// Date en RFC 3339 UTC, à la milliseconde, pour une colonne `timestamptz`.
+pub(crate) fn ts(column: &str) -> String {
+    format!("to_char({column} AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')")
+}
+
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/health", get(|| async {}))
+        .merge(friends::routes())
+        .merge(blocks::routes())
+        .fallback(|| async { Problem::new(ProblemCode::NotFound) })
+        .with_state(state)
+}

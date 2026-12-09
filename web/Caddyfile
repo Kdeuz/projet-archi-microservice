@@ -17,6 +17,12 @@
 		}
 	}
 
+	handle_path /api/core/* {
+		reverse_proxy {$CORE_UPSTREAM:core:8080} {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+
 	handle /ws {
 		reverse_proxy {$GATEWAY_UPSTREAM:gateway:8080} {
 			header_up X-Forwarded-For {remote_host}
