@@ -23,10 +23,24 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     MIGRATOR.run(&pool).await?;
 
+    // Échec de connexion : arrêt sur erreur (le flux et le relais sont requis).
+    let nats = async_nats::connect(&config.nats_url).await?;
+    let jetstream = async_nats::jetstream::new(nats);
+    common::outbox::ensure_stream(&jetstream, "IDENTITY", &["identity.>"])
+        .await
+        .map_err(|e| e.to_string())?;
+
     let state = AppState::new(pool.clone(), config.clone()).await?;
     let mailer = mail::build_mailer(&config)?;
     let config = Arc::new(config);
     tokio::spawn(mail::run_worker(pool.clone(), mailer, config.clone()));
+    tokio::spawn(common::outbox::run_relay(
+        pool.clone(),
+        jetstream,
+        "identity".to_owned(),
+        config.outbox_poll_interval,
+        config.outbox_published_retention,
+    ));
     tokio::spawn(purge::run_worker(
         pool,
         config.clone(),

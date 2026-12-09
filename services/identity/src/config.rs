@@ -14,6 +14,7 @@ pub enum SmtpTls {
 pub struct Config {
     pub database_url: String,
     pub bind_addr: String,
+    pub nats_url: String,
     pub public_base_url: String,
 
     pub jwt_kid: String,
@@ -39,6 +40,9 @@ pub struct Config {
     pub refresh_token_ttl: Duration,
     pub refresh_grace: Duration,
     pub verify_link_ttl: Duration,
+    pub reset_link_ttl: Duration,
+    pub change_password_link_ttl: Duration,
+    pub change_email_link_ttl: Duration,
     pub unverified_purge_after: Duration,
 
     pub login_per_identifier: (u32, Duration),
@@ -50,6 +54,8 @@ pub struct Config {
     pub email_poll_interval: Duration,
     pub email_sent_retention: Duration,
     pub purge_interval: Duration,
+    pub outbox_poll_interval: Duration,
+    pub outbox_published_retention: Duration,
 }
 
 impl Config {
@@ -84,6 +90,7 @@ impl Config {
 
         Ok(Self {
             database_url: req("DATABASE_URL")?,
+            nats_url: req("NATS_URL")?,
             bind_addr: get("BIND_ADDR").unwrap_or_else(|| "0.0.0.0:8080".into()),
             public_base_url: get("PUBLIC_BASE_URL")
                 .unwrap_or_else(|| "http://localhost:8080".into())
@@ -108,6 +115,9 @@ impl Config {
             refresh_token_ttl: secs("REFRESH_TOKEN_TTL_SECONDS", 30 * 24 * 3600)?,
             refresh_grace: secs("REFRESH_GRACE_SECONDS", 30)?,
             verify_link_ttl: secs("VERIFY_LINK_TTL_SECONDS", 24 * 3600)?,
+            reset_link_ttl: secs("RESET_LINK_TTL_SECONDS", 15 * 60)?,
+            change_password_link_ttl: secs("CHANGE_PASSWORD_LINK_TTL_SECONDS", 3600)?,
+            change_email_link_ttl: secs("CHANGE_EMAIL_LINK_TTL_SECONDS", 3600)?,
             unverified_purge_after: secs("UNVERIFIED_ACCOUNT_PURGE_AFTER_SECONDS", 7 * 24 * 3600)?,
             login_per_identifier: (
                 num(&get, "RATE_LOGIN_PER_IDENTIFIER_COUNT", 5)?,
@@ -126,6 +136,8 @@ impl Config {
             email_poll_interval: secs("OUTBOUND_EMAIL_POLL_INTERVAL_SECONDS", 2)?,
             email_sent_retention: secs("OUTBOUND_EMAIL_SENT_RETENTION_SECONDS", 7 * 24 * 3600)?,
             purge_interval: secs("PURGE_INTERVAL_SECONDS", 3600)?,
+            outbox_poll_interval: secs("OUTBOX_POLL_INTERVAL_SECONDS", 5)?,
+            outbox_published_retention: secs("OUTBOX_PUBLISHED_RETENTION_SECONDS", 7 * 24 * 3600)?,
         })
     }
 }

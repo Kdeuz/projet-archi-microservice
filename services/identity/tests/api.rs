@@ -29,6 +29,7 @@ fn test_config() -> Config {
         "IDENTITY_JWT_KID" => Some("test-1".into()),
         "IDENTITY_JWT_PRIVATE_KEY" => Some(private.clone()),
         "IDENTITY_JWT_PUBLIC_KEYS" => Some(public_keys.clone()),
+        "NATS_URL" => Some("nats://127.0.0.1:1".into()),
         "SMTP_HOST" => Some("127.0.0.1".into()),
         "SMTP_PORT" => Some("1".into()),
         "OUTBOUND_EMAIL_RETRY_BASE_SECONDS" => Some("1".into()),
@@ -189,6 +190,61 @@ impl Api {
         let r = self.login(username, "secret", "10.0.0.1").await;
         assert_eq!(r.status, StatusCode::NO_CONTENT);
         (cookie_header(&r), r)
+    }
+
+    /// POST JSON avec les cookies d'une session.
+    async fn post_json_cookie(&self, path: &str, body: Value, cookie: &str) -> Reply {
+        self.send(
+            Request::post(path)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, cookie)
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+    }
+
+    /// Jeton en clair du dernier e-mail d'un gabarit vers une adresse.
+    async fn link_token(&self, to: &str, template: &str) -> String {
+        sqlx::query_scalar::<_, Value>(
+            "SELECT params FROM outbound_emails WHERE to_address = $1 AND template = $2 \
+             ORDER BY created_at DESC, id DESC LIMIT 1",
+        )
+        .bind(to)
+        .bind(template)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap()["token"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    async fn mails(&self, to: &str, template: &str) -> i64 {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM outbound_emails WHERE to_address = $1 AND template = $2",
+        )
+        .bind(to)
+        .bind(template)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap()
+    }
+
+    async fn set_password(&self, token: &str, password: &str) -> Reply {
+        self.post(
+            "/passwords",
+            json!({ "token": token, "new_password": password }),
+            "10.0.0.1",
+        )
+        .await
+    }
+
+    /// Deuxième session du même compte.
+    async fn second_session(&self, username: &str, password: &str) -> String {
+        let r = self.login(username, password, "10.0.0.2").await;
+        assert_eq!(r.status, StatusCode::NO_CONTENT);
+        cookie_header(&r)
     }
 
     async fn count(&self, sql: &'static str) -> i64 {
@@ -823,4 +879,529 @@ async fn mail_worker_retries_with_growing_delay_then_gives_up(pool: PgPool) {
             .await,
         0
     );
+}
+
+// ---------------------------------------------------------------- mot de passe
+
+fn refresh_cookie(cookies: &str) -> String {
+    cookies
+        .split("; ")
+        .find(|c| c.starts_with("refresh_token="))
+        .unwrap()
+        .to_owned()
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn reset_request_queues_a_15_minute_link_for_an_active_account(pool: PgPool) {
+    // E01-REQ-14
+    let api = Api::new(pool).await;
+    api.active_session("bob@example.org", "bob").await;
+    let r = api
+        .post(
+            "/password-resets",
+            json!({ "email": "bob@example.org" }),
+            "10.0.0.1",
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::ACCEPTED);
+    assert_eq!(api.mails("bob@example.org", "reset_password").await, 1);
+    let minutes: f64 = sqlx::query_scalar(
+        "SELECT (extract(epoch FROM expires_at - now()) / 60)::float8 FROM email_tokens \
+         WHERE purpose = 'reset_password'",
+    )
+    .fetch_one(&api.pool)
+    .await
+    .unwrap();
+    assert!((14.0..=15.0).contains(&minutes), "{minutes}");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn reset_answer_is_the_same_for_unknown_and_known_emails(pool: PgPool) {
+    // E01-REQ-15
+    let api = Api::new(pool).await;
+    api.active_session("bob@example.org", "bob").await;
+    api.register("eve@example.org", "eve", "secret").await; // non vérifié
+    let known = api
+        .post(
+            "/password-resets",
+            json!({ "email": "bob@example.org" }),
+            "10.0.0.1",
+        )
+        .await;
+    let unknown = api
+        .post(
+            "/password-resets",
+            json!({ "email": "nobody@example.org" }),
+            "10.0.0.1",
+        )
+        .await;
+    let unverified = api
+        .post(
+            "/password-resets",
+            json!({ "email": "eve@example.org" }),
+            "10.0.0.1",
+        )
+        .await;
+    for r in [&known, &unknown, &unverified] {
+        assert_eq!(r.status, StatusCode::ACCEPTED);
+    }
+    assert_eq!(known.body, unknown.body);
+    assert_eq!(known.headers, unknown.headers);
+    assert_eq!(unknown.body, unverified.body);
+    assert_eq!(api.mails("nobody@example.org", "reset_password").await, 0);
+    assert_eq!(api.mails("eve@example.org", "reset_password").await, 0);
+    assert_eq!(api.mails("bob@example.org", "reset_password").await, 1);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn link_requests_are_limited_to_three_per_hour_per_address(pool: PgPool) {
+    // E01-REQ-12
+    let api = Api::new(pool).await;
+    for i in 0..3 {
+        let r = api
+            .post(
+                "/password-resets",
+                json!({ "email": "x@example.org" }),
+                "10.0.0.1",
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::ACCEPTED, "{i}");
+    }
+    let r = api
+        .post(
+            "/password-resets",
+            json!({ "email": "x@example.org" }),
+            "10.0.0.1",
+        )
+        .await;
+    assert_eq!(
+        (r.status, r.code().as_str()),
+        (StatusCode::TOO_MANY_REQUESTS, "rate_limited")
+    );
+    assert!(r.headers.contains_key(header::RETRY_AFTER));
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn reset_sets_argon2id_hash_closes_all_sessions_and_writes_one_revocation(pool: PgPool) {
+    // E01-REQ-17, 18, INV-12
+    let api = Api::new(pool).await;
+    let (first, _) = api.active_session("bob@example.org", "bob").await;
+    let _second = api.second_session("bob", "secret").await;
+    api.post(
+        "/password-resets",
+        json!({ "email": "bob@example.org" }),
+        "10.0.0.1",
+    )
+    .await;
+    let token = api.link_token("bob@example.org", "reset_password").await;
+    let r = api.set_password(&token, "nouveau").await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+
+    let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE username = 'bob'")
+        .fetch_one(&api.pool)
+        .await
+        .unwrap();
+    assert!(hash.starts_with("$argon2id$"));
+    assert!(!hash.contains("nouveau"));
+    assert_eq!(api.count("SELECT count(*) FROM sessions").await, 0);
+    let payload: Value = sqlx::query_scalar(
+        "SELECT payload FROM outbox_events WHERE subject = 'identity.session.revoked'",
+    )
+    .fetch_one(&api.pool)
+    .await
+    .unwrap();
+    assert_eq!(payload["session_ids"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        api.post_cookie("/sessions/refresh", &refresh_cookie(&first))
+            .await
+            .code(),
+        "unauthenticated"
+    );
+    assert_eq!(
+        api.login("bob", "secret", "10.0.0.1").await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        api.login("bob", "nouveau", "10.0.0.1").await.status,
+        StatusCode::NO_CONTENT
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn reset_without_open_session_writes_no_revocation(pool: PgPool) {
+    let api = Api::new(pool).await;
+    api.register("bob@example.org", "bob", "secret").await;
+    api.activate("bob@example.org").await;
+    api.post(
+        "/password-resets",
+        json!({ "email": "bob@example.org" }),
+        "10.0.0.1",
+    )
+    .await;
+    let token = api.link_token("bob@example.org", "reset_password").await;
+    assert_eq!(
+        api.set_password(&token, "nouveau").await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        api.count("SELECT count(*) FROM outbox_events WHERE subject = 'identity.session.revoked'")
+            .await,
+        0
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn change_link_needs_a_session_and_remembers_it(pool: PgPool) {
+    // E01-REQ-16
+    let api = Api::new(pool).await;
+    let (cookies, _) = api.active_session("bob@example.org", "bob").await;
+    let r = api
+        .post("/me/password-changes", json!({}), "10.0.0.1")
+        .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+
+    let r = api.post_cookie("/me/password-changes", &cookies).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED);
+    assert_eq!(api.mails("bob@example.org", "change_password").await, 1);
+    let same: bool = sqlx::query_scalar(
+        "SELECT t.session_id = (SELECT id FROM sessions LIMIT 1) FROM email_tokens t \
+         WHERE t.purpose = 'change_password'",
+    )
+    .fetch_one(&api.pool)
+    .await
+    .unwrap();
+    assert!(same);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn password_change_keeps_the_requesting_session_and_closes_the_others(pool: PgPool) {
+    // E01-REQ-17, 18
+    let api = Api::new(pool).await;
+    let (mine, _) = api.active_session("bob@example.org", "bob").await;
+    let other = api.second_session("bob", "secret").await;
+    api.post_cookie("/me/password-changes", &mine).await;
+    let token = api.link_token("bob@example.org", "change_password").await;
+    assert_eq!(
+        api.set_password(&token, "nouveau").await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        api.post_cookie("/sessions/refresh", &refresh_cookie(&mine))
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    let r = api
+        .post_cookie("/sessions/refresh", &refresh_cookie(&other))
+        .await;
+    assert_eq!(
+        (r.status, r.code().as_str()),
+        (StatusCode::UNAUTHORIZED, "unauthenticated")
+    );
+    let payload: Value = sqlx::query_scalar(
+        "SELECT payload FROM outbox_events WHERE subject = 'identity.session.revoked'",
+    )
+    .fetch_one(&api.pool)
+    .await
+    .unwrap();
+    assert_eq!(payload["session_ids"].as_array().unwrap().len(), 1);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn non_conforming_password_is_422_and_the_link_stays_usable(pool: PgPool) {
+    // E01-REQ-17
+    let api = Api::new(pool).await;
+    api.active_session("bob@example.org", "bob").await;
+    api.post(
+        "/password-resets",
+        json!({ "email": "bob@example.org" }),
+        "10.0.0.1",
+    )
+    .await;
+    let token = api.link_token("bob@example.org", "reset_password").await;
+    let r = api.set_password(&token, "abc").await;
+    assert_eq!(
+        (r.status, r.code().as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, "invalid_password")
+    );
+    assert_eq!(
+        api.set_password(&token, "nouveau").await.status,
+        StatusCode::NO_CONTENT
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn email_change_confirmation_replaces_the_address_and_notifies_the_old_one(pool: PgPool) {
+    // E01-REQ-19, 21, 22
+    let api = Api::new(pool).await;
+    let (cookies, _) = api.active_session("bob@example.org", "bob").await;
+    let r = api
+        .post_json_cookie(
+            "/me/email-changes",
+            json!({ "new_email": "new@example.org" }),
+            &cookies,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::ACCEPTED);
+    assert_eq!(api.mails("new@example.org", "change_email").await, 1);
+    assert_eq!(api.mails("bob@example.org", "change_email").await, 0);
+
+    let token = api.link_token("new@example.org", "change_email").await;
+    let r = api
+        .post(
+            "/email-changes/confirm",
+            json!({ "token": token }),
+            "10.0.0.1",
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    let me = api.get("/me", Some(&cookies)).await;
+    assert_eq!(me.json()["email"], "new@example.org");
+    assert_eq!(
+        api.mails("bob@example.org", "email_changed_notice").await,
+        1
+    );
+    let params: Value = sqlx::query_scalar(
+        "SELECT params FROM outbound_emails WHERE template = 'email_changed_notice'",
+    )
+    .fetch_one(&api.pool)
+    .await
+    .unwrap();
+    assert!(!params.to_string().contains("new@example.org"));
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn taken_address_is_409_at_request_and_at_confirmation(pool: PgPool) {
+    // E01-REQ-20
+    let api = Api::new(pool).await;
+    let (cookies, _) = api.active_session("bob@example.org", "bob").await;
+    api.register("amy@example.org", "amy", "secret").await;
+    let r = api
+        .post_json_cookie(
+            "/me/email-changes",
+            json!({ "new_email": "AMY@example.org" }),
+            &cookies,
+        )
+        .await;
+    assert_eq!(
+        (r.status, r.code().as_str()),
+        (StatusCode::CONFLICT, "email_taken")
+    );
+    let r = api
+        .post_json_cookie(
+            "/me/email-changes",
+            json!({ "new_email": "bob@example.org" }),
+            &cookies,
+        )
+        .await;
+    assert_eq!(r.code(), "email_taken");
+
+    // Adresse libre à la demande, prise avant la confirmation.
+    let r = api
+        .post_json_cookie(
+            "/me/email-changes",
+            json!({ "new_email": "late@example.org" }),
+            &cookies,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::ACCEPTED);
+    api.register("late@example.org", "late", "secret").await;
+    let token = api.link_token("late@example.org", "change_email").await;
+    let r = api
+        .post(
+            "/email-changes/confirm",
+            json!({ "token": token }),
+            "10.0.0.1",
+        )
+        .await;
+    assert_eq!(
+        (r.status, r.code().as_str()),
+        (StatusCode::CONFLICT, "email_taken")
+    );
+    let me = api.get("/me", Some(&cookies)).await;
+    assert_eq!(me.json()["email"], "bob@example.org");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn spent_expired_unknown_replaced_and_foreign_links_are_410(pool: PgPool) {
+    // E01-REQ-23
+    let api = Api::new(pool).await;
+    let (cookies, _) = api.active_session("bob@example.org", "bob").await;
+    let gone = |r: Reply| {
+        assert_eq!(
+            (r.status, r.code()),
+            (StatusCode::GONE, "link_invalid".to_owned())
+        );
+    };
+
+    // Remplacé : un nouveau lien invalide le précédent.
+    api.post(
+        "/password-resets",
+        json!({ "email": "bob@example.org" }),
+        "10.0.0.1",
+    )
+    .await;
+    let old = api.link_token("bob@example.org", "reset_password").await;
+    api.post(
+        "/password-resets",
+        json!({ "email": "bob@example.org" }),
+        "10.0.0.1",
+    )
+    .await;
+    let new = api.link_token("bob@example.org", "reset_password").await;
+    assert_ne!(old, new);
+    gone(api.set_password(&old, "encore").await);
+
+    // Rejoué.
+    assert_eq!(
+        api.set_password(&new, "nouveau").await.status,
+        StatusCode::NO_CONTENT
+    );
+    gone(api.set_password(&new, "encore").await);
+
+    // Expiré.
+    api.post_json_cookie(
+        "/me/email-changes",
+        json!({ "new_email": "n@example.org" }),
+        &cookies,
+    )
+    .await;
+    let email_link = api.link_token("n@example.org", "change_email").await;
+    sqlx::query("UPDATE email_tokens SET expires_at = now() - interval '1 second'")
+        .execute(&api.pool)
+        .await
+        .unwrap();
+    gone(
+        api.post(
+            "/email-changes/confirm",
+            json!({ "token": email_link }),
+            "10.0.0.1",
+        )
+        .await,
+    );
+
+    // Inconnu et mal formé.
+    gone(
+        api.set_password("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "encore")
+            .await,
+    );
+    gone(api.set_password("n'importe quoi", "encore").await);
+
+    // D'un autre but : un lien d'e-mail ne passe pas par /passwords, ni un lien de
+    // vérification par /email-changes/confirm.
+    api.post_json_cookie(
+        "/me/email-changes",
+        json!({ "new_email": "m@example.org" }),
+        &cookies,
+    )
+    .await;
+    let email_link = api.link_token("m@example.org", "change_email").await;
+    gone(api.set_password(&email_link, "encore").await);
+    api.register("amy@example.org", "amy", "secret").await;
+    let verify = api.verify_token("amy@example.org").await;
+    gone(
+        api.post(
+            "/email-changes/confirm",
+            json!({ "token": verify }),
+            "10.0.0.1",
+        )
+        .await,
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn new_password_or_address_revokes_the_other_pending_links(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let (cookies, _) = api.active_session("bob@example.org", "bob").await;
+
+    // Mot de passe réinitialisé : le lien d'e-mail en attente meurt.
+    api.post_json_cookie(
+        "/me/email-changes",
+        json!({ "new_email": "n@example.org" }),
+        &cookies,
+    )
+    .await;
+    let email_link = api.link_token("n@example.org", "change_email").await;
+    api.post(
+        "/password-resets",
+        json!({ "email": "bob@example.org" }),
+        "10.0.0.1",
+    )
+    .await;
+    let reset = api.link_token("bob@example.org", "reset_password").await;
+    assert_eq!(
+        api.set_password(&reset, "nouveau").await.status,
+        StatusCode::NO_CONTENT
+    );
+    let r = api
+        .post(
+            "/email-changes/confirm",
+            json!({ "token": email_link }),
+            "10.0.0.1",
+        )
+        .await;
+    assert_eq!(
+        (r.status, r.code().as_str()),
+        (StatusCode::GONE, "link_invalid")
+    );
+
+    // Adresse changée : le lien de réinitialisation vers l'ancienne adresse meurt.
+    let r = api.login("bob", "nouveau", "10.0.0.1").await;
+    let cookies = cookie_header(&r);
+    api.post(
+        "/password-resets",
+        json!({ "email": "bob@example.org" }),
+        "10.0.0.1",
+    )
+    .await;
+    let reset = api.link_token("bob@example.org", "reset_password").await;
+    api.post_json_cookie(
+        "/me/email-changes",
+        json!({ "new_email": "m@example.org" }),
+        &cookies,
+    )
+    .await;
+    let email_link = api.link_token("m@example.org", "change_email").await;
+    let r = api
+        .post(
+            "/email-changes/confirm",
+            json!({ "token": email_link }),
+            "10.0.0.1",
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    let r = api.set_password(&reset, "encore").await;
+    assert_eq!(
+        (r.status, r.code().as_str()),
+        (StatusCode::GONE, "link_invalid")
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn email_change_requests_are_limited_to_three_per_hour_per_address(pool: PgPool) {
+    // E01-REQ-12
+    let api = Api::new(pool).await;
+    let (cookies, _) = api.active_session("bob@example.org", "bob").await;
+    for i in 0..3 {
+        let r = api
+            .post_json_cookie(
+                "/me/email-changes",
+                json!({ "new_email": "n@example.org" }),
+                &cookies,
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::ACCEPTED, "{i}");
+    }
+    let r = api
+        .post_json_cookie(
+            "/me/email-changes",
+            json!({ "new_email": "n@example.org" }),
+            &cookies,
+        )
+        .await;
+    assert_eq!(
+        (r.status, r.code().as_str()),
+        (StatusCode::TOO_MANY_REQUESTS, "rate_limited")
+    );
+    assert!(r.headers.contains_key(header::RETRY_AFTER));
 }

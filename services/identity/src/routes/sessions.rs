@@ -12,7 +12,7 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use super::client_ip;
-use crate::{outbox, security, state::AppState};
+use crate::{security, state::AppState};
 
 const ACCESS_COOKIE: &str = "access_token";
 const REFRESH_COOKIE: &str = "refresh_token";
@@ -181,7 +181,7 @@ pub async fn refresh(
             .await
             .map_err(Problem::internal)?;
         if live {
-            outbox::write(
+            common::outbox::write(
                 &mut tx,
                 "identity.session.revoked",
                 json!({ "user_id": user_id, "session_ids": [session_id] }),

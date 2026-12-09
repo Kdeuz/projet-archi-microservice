@@ -1,10 +1,12 @@
-//! Socle partagé : erreurs `problem+json`, vérification du jeton d'accès, `tracing`.
+//! Socle partagé : erreurs `problem+json`, vérification du jeton d'accès, `tracing`, outbox et
+//! relais vers JetStream.
 //!
-//! Le relais d'outbox, l'enveloppe NATS et le consommateur idempotent attendent la story 3.
+//! Le consommateur idempotent attend la story 1.5.
 
 pub mod auth;
 pub mod error;
 pub mod json;
+pub mod outbox;
 pub mod telemetry;
 
 pub use auth::{AuthUser, Claims, TokenVerifier};

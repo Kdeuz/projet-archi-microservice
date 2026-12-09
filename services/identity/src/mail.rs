@@ -52,7 +52,7 @@ pub async fn enqueue(
     Ok(())
 }
 
-/// Sujet et corps d'un gabarit. `None` : gabarit inconnu de cette story.
+/// Sujet et corps d'un gabarit. `None` : gabarit inconnu (`export_ready` : story 1.9).
 pub fn render(template: &str, params: &Value, public_base_url: &str) -> Option<(String, String)> {
     match template {
         "verify_email" => {
@@ -74,6 +74,45 @@ pub fn render(template: &str, params: &Value, public_base_url: &str) -> Option<(
                  Connectez-vous ici : {public_base_url}/login\n\n\
                  Si ce n'était pas vous, ignorez ce message.\n"
             ),
+        )),
+        "reset_password" => {
+            let token = params.get("token")?.as_str()?;
+            Some((
+                "Réinitialisez votre mot de passe".into(),
+                format!(
+                    "Bonjour,\n\nPour choisir un nouveau mot de passe, ouvrez ce lien (valable 15 minutes) :\n\
+                     {public_base_url}/reset-password?token={token}\n\n\
+                     Si vous n'êtes pas à l'origine de cette demande, ignorez ce message.\n"
+                ),
+            ))
+        }
+        "change_password" => {
+            let token = params.get("token")?.as_str()?;
+            Some((
+                "Changez votre mot de passe".into(),
+                format!(
+                    "Bonjour,\n\nPour changer votre mot de passe, ouvrez ce lien (valable 1 heure) :\n\
+                     {public_base_url}/change-password?token={token}\n\n\
+                     Si vous n'êtes pas à l'origine de cette demande, ignorez ce message.\n"
+                ),
+            ))
+        }
+        "change_email" => {
+            let token = params.get("token")?.as_str()?;
+            Some((
+                "Confirmez votre nouvelle adresse e-mail".into(),
+                format!(
+                    "Bonjour,\n\nPour confirmer cette adresse comme nouvelle adresse de votre compte, ouvrez ce lien (valable 1 heure) :\n\
+                     {public_base_url}/confirm-email?token={token}\n\n\
+                     Si vous n'êtes pas à l'origine de cette demande, ignorez ce message.\n"
+                ),
+            ))
+        }
+        "email_changed_notice" => Some((
+            "L'adresse e-mail de votre compte a changé".into(),
+            "Bonjour,\n\nL'adresse e-mail de votre compte vient d'être remplacée par une autre.\n\
+             Si ce n'était pas vous, réinitialisez votre mot de passe sans attendre.\n"
+                .into(),
         )),
         _ => None,
     }
@@ -197,6 +236,11 @@ mod tests {
         assert_eq!(retry_delay(base, 4), Duration::from_secs(240));
     }
 
+    fn body_has_path(template: &str, path: &str) -> bool {
+        render(template, &json!({"token": "abc"}), "http://x")
+            .is_some_and(|(_, body)| body.contains(&format!("http://x{path}")))
+    }
+
     #[test]
     fn renders_the_two_templates() {
         let (_, body) = render(
@@ -207,6 +251,17 @@ mod tests {
         .unwrap();
         assert!(body.contains("http://x/verify-email?token=abc"));
         assert!(render("account_exists_notice", &json!({}), "http://x").is_some());
+        for template in ["reset_password", "change_password", "change_email"] {
+            let (_, body) = render(template, &json!({"token": "abc"}), "http://x").unwrap();
+            assert!(body.contains("token=abc"), "{template}");
+        }
+        assert!(body_has_path("reset_password", "/reset-password?token=abc"));
+        assert!(body_has_path(
+            "change_password",
+            "/change-password?token=abc"
+        ));
+        assert!(body_has_path("change_email", "/confirm-email?token=abc"));
+        assert!(render("email_changed_notice", &json!({}), "http://x").is_some());
         assert!(render("export_ready", &json!({}), "http://x").is_none());
     }
 }

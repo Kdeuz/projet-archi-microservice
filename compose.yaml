@@ -67,6 +67,7 @@ services:
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-messagerie}:${POSTGRES_PASSWORD}@postgres:5432/identity
       BIND_ADDR: 0.0.0.0:8080
+      NATS_URL: nats://nats:4222
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
       IDENTITY_JWT_KID: ${IDENTITY_JWT_KID:?copier .env.example vers .env}
       IDENTITY_JWT_PRIVATE_KEY: ${IDENTITY_JWT_PRIVATE_KEY:?générer une clé, voir .env.example}
@@ -83,6 +84,8 @@ services:
       postgres:
         condition: service_healthy
       mailpit:
+        condition: service_healthy
+      nats:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "/usr/local/bin/identity", "--healthcheck"]

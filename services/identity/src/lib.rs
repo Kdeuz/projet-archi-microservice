@@ -2,8 +2,8 @@
 
 pub mod config;
 pub mod limits;
+pub mod links;
 pub mod mail;
-pub mod outbox;
 pub mod purge;
 pub mod routes;
 pub mod security;

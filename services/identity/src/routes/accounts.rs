@@ -7,7 +7,7 @@ use serde_json::json;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use crate::{mail, outbox, security, state::AppState, validation};
+use crate::{links, mail, security, state::AppState, validation};
 
 #[derive(Deserialize)]
 pub struct RegisterBody {
@@ -35,23 +35,14 @@ async fn issue_verification(
     to_address: &str,
     username: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "UPDATE email_tokens SET used_at = now() \
-         WHERE user_id = $1 AND purpose = 'verify_email' AND used_at IS NULL",
+    let token = links::issue(
+        conn,
+        user_id,
+        links::VERIFY_EMAIL,
+        None,
+        None,
+        state.config.verify_link_ttl,
     )
-    .bind(user_id)
-    .execute(&mut *conn)
-    .await?;
-    let (token, hash) = security::random_token();
-    sqlx::query(
-        "INSERT INTO email_tokens (id, user_id, purpose, token_hash, expires_at) \
-         VALUES ($1, $2, 'verify_email', $3, now() + make_interval(secs => $4))",
-    )
-    .bind(Uuid::now_v7())
-    .bind(user_id)
-    .bind(hash)
-    .bind(state.config.verify_link_ttl.as_secs_f64())
-    .execute(&mut *conn)
     .await?;
     mail::enqueue(
         conn,
@@ -63,7 +54,7 @@ async fn issue_verification(
     .await
 }
 
-fn constraint_of(error: &sqlx::Error) -> Option<String> {
+pub(super) fn constraint_of(error: &sqlx::Error) -> Option<String> {
     error
         .as_database_error()
         .and_then(|d| d.constraint())
@@ -150,19 +141,12 @@ pub async fn verify(
     ApiJson(body): ApiJson<VerifyBody>,
 ) -> Result<StatusCode, Problem> {
     let invalid = || Problem::new(ProblemCode::LinkInvalid);
-    let hash = security::hash_presented_token(&body.token).ok_or_else(invalid)?;
     let mut tx = state.pool.begin().await.map_err(Problem::internal)?;
-    let user_id: Uuid = sqlx::query(
-        "UPDATE email_tokens SET used_at = now() \
-         WHERE token_hash = $1 AND purpose = 'verify_email' \
-           AND used_at IS NULL AND expires_at > now() RETURNING user_id",
-    )
-    .bind(hash)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(Problem::internal)?
-    .map(|r| r.get("user_id"))
-    .ok_or_else(invalid)?;
+    let user_id = links::consume(&mut tx, &body.token, &[links::VERIFY_EMAIL])
+        .await
+        .map_err(Problem::internal)?
+        .ok_or_else(invalid)?
+        .user_id;
 
     let user = sqlx::query(
         "UPDATE users SET status = 'active', verified_at = now() \
@@ -175,7 +159,7 @@ pub async fn verify(
     .ok_or_else(invalid)?;
     let username: String = user.get("username");
     let avatar_file_id: Option<Uuid> = user.get("avatar_file_id");
-    outbox::write(
+    common::outbox::write(
         &mut tx,
         "identity.profile.updated",
         json!({ "user_id": user_id, "username": username, "avatar_file_id": avatar_file_id }),

@@ -8,7 +8,9 @@ use common::{Problem, ProblemCode};
 use crate::state::AppState;
 
 mod accounts;
+mod emails;
 mod me;
+mod passwords;
 mod sessions;
 
 pub fn router(state: AppState) -> Router {
@@ -20,6 +22,11 @@ pub fn router(state: AppState) -> Router {
         .route("/sessions", post(sessions::login))
         .route("/sessions/refresh", post(sessions::refresh))
         .route("/sessions/current", delete(sessions::logout))
+        .route("/password-resets", post(passwords::request_reset))
+        .route("/me/password-changes", post(passwords::request_change))
+        .route("/passwords", post(passwords::set_password))
+        .route("/me/email-changes", post(emails::request_change))
+        .route("/email-changes/confirm", post(emails::confirm_change))
         .route("/me", get(me::get_me))
         .fallback(|| async { Problem::new(ProblemCode::NotFound) })
         .with_state(state)
