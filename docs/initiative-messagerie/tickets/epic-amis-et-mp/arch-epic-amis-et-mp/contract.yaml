@@ -1,0 +1,138 @@
+# Contracts owned by epic E02 (friends and direct messages).
+# Companion of arch-epic-amis-et-mp.md. Extends the E01 contract
+# (../../epic-comptes-et-profils/arch-epic-comptes-et-profils/contract.yaml):
+# envelope, streams, access token, error format and close codes are defined there.
+# Field names are snake_case, dates are RFC 3339 UTC, ids are UUIDv7.
+version: 1
+status: final
+
+errors:                         # added to ProblemCode in crates/common; format from E01
+  codes:
+    dm_refused: 403              # no accepted friendship (removed, never friends, or blocked: same answer, AD-31), or deleted actor
+    friend_request_refused: 403  # only to the user who set the block; the blocked user gets 201 (AD-31)
+    already_friends: 409
+    request_pending: 409         # the caller already has a pending request to this user
+    cannot_target_self: 422
+    not_author: 403              # edit or delete by someone other than the author
+    message_deleted: 409         # edit of a deleted message
+    message_too_long: 422
+    message_empty: 422           # content empty or only whitespace
+    idempotency_key_required: 400
+    not_found: 404               # also for a conversation the caller cannot read, checked before any other rule (INV-2)
+    # validation_failed (422) and rate_limited (429) come from the E01 contract; limit above max -> validation_failed
+
+limits:                          # configuration defaults, environment variables
+  message_max_chars: 2000        # product owner 2026-12-09, counted in Unicode scalar values
+  history_page: { default: 50, max: 100 }
+  changes_reset_after: 500       # more changed messages than this: reset = true (AD-29)
+  changes_poll_seconds: 60       # open conversation, client side
+  typing_min_interval_seconds: 3 # client and gateway, per connection
+  typing_display_seconds: 5      # client clears the indicator after this
+  presence_query_timeout: 500ms
+  latency_samples: { sample_one_in: 10, max_per_batch: 50, min_batch_interval_seconds: 60, max_latency_ms: 60000, retention: 30d }
+  gateway_connection_log_interval_seconds: 10
+
+http:
+  core:                          # prefix /api/core; every route needs the access token except /health
+    - { method: GET, path: /friends,
+        responses: { 200: { friends: [{ user_id: uuid, username: "string | null", avatar_file_id: "uuid | null", presence: "presence_status | null", since: datetime }] } } }
+    - { method: DELETE, path: "/friends/{user_id}",
+        responses: { 204: "friendship removed", 404: not_found } }
+    - { method: GET, path: /friend-requests,
+        responses: { 200: { incoming: [friend_request], outgoing: [friend_request] } } }
+    - { method: POST, path: /friend-requests, body: { username: string },
+        responses: { 201: "friend_request (status requested); also when the caller is blocked by the target: the request stays requested and the target never sees it",
+                     200: "friend_request (status accepted): the target had already asked the caller, concurrent cross requests included",
+                     403: friend_request_refused, 404: not_found, 409: [already_friends, request_pending], 422: cannot_target_self } }
+    - { method: POST, path: "/friend-requests/{friendship_id}/accept", responses: { 200: friend_request, 404: "not_found, also for a stale id or a request hidden by a block" } }   # recipient only
+    - { method: POST, path: "/friend-requests/{friendship_id}/refuse", responses: { 204: empty, 404: not_found } }            # recipient only
+    - { method: DELETE, path: "/friend-requests/{friendship_id}", responses: { 204: "cancelled", 404: not_found } }           # requester only
+    - { method: GET, path: /blocks,
+        responses: { 200: { blocks: [{ user_id: uuid, username: "string | null", since: datetime }] } } }
+    - { method: PUT, path: "/blocks/{user_id}",
+        responses: { 204: "blocked; friendship removed or request cancelled; idempotent", 404: not_found, 422: cannot_target_self } }
+    - { method: DELETE, path: "/blocks/{user_id}", responses: { 204: "lifted; idempotent" } }
+    - { method: POST, path: /dms, body: { user_id: uuid },
+        responses: { 200: "{ conversation_id } existing dm", 201: "{ conversation_id } new dm", 403: dm_refused, 422: cannot_target_self } }
+    - { method: GET, path: /conversations,
+        responses: { 200: { conversations: [conversation_summary] } } }
+    - { method: GET, path: "/conversations/{conversation_id}/messages", query: { before_seq: "int, optional", limit: int },
+        responses: { 200: { messages: "[message], newest first", seq: int }, 404: not_found } }
+    - { method: GET, path: "/conversations/{conversation_id}/changes", query: { after_seq: int },
+        responses: { 200: { seq: int, reset: bool, messages: "[message] whose last_change_seq > after_seq; empty when reset" }, 404: not_found } }
+    - { method: POST, path: "/conversations/{conversation_id}/messages", headers: { Idempotency-Key: uuid }, body: { content: string },
+        responses: { 201: "message; same message when the key was already used in this conversation, content not compared", 400: idempotency_key_required, 403: dm_refused, 404: not_found, 422: [message_too_long, message_empty] } }
+    - { method: PATCH, path: "/conversations/{conversation_id}/messages/{message_id}", body: { content: string },
+        responses: { 200: message, 403: [not_author, dm_refused], 404: "not_found, also when the message is not in this conversation", 409: message_deleted, 422: [message_too_long, message_empty] } }
+    - { method: DELETE, path: "/conversations/{conversation_id}/messages/{message_id}",
+        responses: { 204: "content erased (INV-7); idempotent; allowed without friendship", 403: not_author, 404: not_found } }
+    - { method: PUT, path: "/conversations/{conversation_id}/read-marker", body: { seq: int },
+        responses: { 204: "last_read_seq = GREATEST(old, min(seq, current seq)); delivered to the peer only with an accepted friendship", 404: not_found } }
+    - { method: GET, path: /clock,
+        responses: { 200: { now: datetime } } }    # millisecond precision; client clock offset (AD-35)
+    - { method: POST, path: /latency-samples, body: { samples: [{ message_id: uuid, latency_ms: int }] },
+        responses: { 204: "samples kept only if the caller is a participant, not the author, and 0 <= latency_ms <= 60000; others ignored silently", 422: validation_failed, 429: rate_limited } }
+
+types:
+  friend_request: { friendship_id: uuid, user_id: "uuid (the other user)", username: "string | null", status: friendship_status, created_at: datetime }
+  conversation_summary:
+    conversation_id: uuid
+    kind: conversation_kind
+    seq: int
+    peer: { user_id: "uuid | null (null: deleted account)", username: "string | null", avatar_file_id: "uuid | null" }   # dm only
+    last_message: "message | null"
+    read_markers: "[{ user_id: uuid, last_read_seq: int }]; the peer's entry only with an accepted friendship"
+  message:
+    id: uuid
+    conversation_id: uuid
+    seq: int                     # creation seq: the order (INV-4)
+    last_change_seq: int
+    author_id: "uuid | null"     # null: deleted account (AD-34)
+    state: message_state
+    content: "string | null"     # null when deleted (INV-7)
+    created_at: datetime         # reception by core: OKR-1 probe origin
+    edited_at: "datetime | null"
+    deleted_at: "datetime | null"
+
+enums:
+  friendship_status: [requested, accepted, refused, cancelled, removed]
+  conversation_kind: [dm]        # E03 adds group, E04 adds channel
+  message_state: [sent, edited, deleted]   # E04, E05 add pending, in_review, removed
+
+jetstream:
+  streams:
+    CORE: { subjects: ["core.>"], storage: file, retention: limits, max_age: 7d, duplicate_window: 2m }
+  durable_consumers:             # policy from the E01 contract (ADR-0005)
+    core: { streams: [IDENTITY], filter: ["identity.profile.updated", "identity.user.deleted", "identity.export.requested"] }
+    identity: { add_streams: [CORE], add_filter: ["core.export.part_ready"] }
+
+events:
+  core.export.part_ready: { export_id: uuid, part: string, object_name: string }
+  # No message event on JetStream in E02: the first consumer outside core adds it (AD-30).
+
+nats_core:                       # no subject here may fall under a stream subject (ADR-0006)
+  gateway.typing.started:        { user_id: uuid, conversation_id: uuid }   # gateway publishes, core checks access
+  rpc.gateway.presence.query:    { responder: gateway, request: { user_ids: [uuid] }, reply: { statuses: [{ user_id: uuid, status: presence_status }] },
+                                   timeout: 500ms, on_timeout: "core answers presence: null" }   # status as seen by others
+  delivery.<user_id>:            { body: websocket_server_frame }   # core publishes after commit (AD-30); gateway subscribes to delivery.*
+
+websocket:
+  server_to_client:              # added to presence.self from E01
+    message.created:      { conversation_id: uuid, seq: int, message: message }
+    message.updated:      { conversation_id: uuid, seq: int, message: message }   # edit and delete
+    read_marker.updated:  { conversation_id: uuid, user_id: uuid, last_read_seq: int }
+    typing.started:       { conversation_id: uuid, user_id: uuid }
+    presence.updated:     { user_id: uuid, status: presence_status }
+    friendship.updated:   { friendship_id: uuid, user_id: "uuid (the other user)", status: friendship_status }   # never sent when it would reveal a block (AD-31)
+    block.updated:        { user_id: uuid, blocked: bool }   # to the blocker's own connections only
+  client_to_server:
+    typing: { conversation_id: uuid }   # at most once per typing_min_interval_seconds; extra frames ignored
+  client_rules:
+    - "keep the last seq seen per open conversation (V); ignore a frame with seq <= V; on a gap call /changes (AD-29)"
+    - "also call /changes on reconnect, on opening a conversation, on tab focus, and every 60 s for the open conversation"
+    - "after /changes, with or without reset, set V to the returned seq"
+
+export_parts:                    # appended to identity EXPORT_PARTS
+  core.friendships: "friendships of the user: other user id, status, dates"
+  core.blocks: "blocks set by the user"
+  core.messages: "messages written by the user: conversation id, seq, content, dates"

@@ -1,0 +1,176 @@
+# Stories de l'epic Amis et MP (E02).
+# L'ordre des tables est l'ordre de construction. Un `id` n'est jamais réutilisé.
+# Règle de découpage : chaque story est backend ou frontend, jamais les deux.
+# Une story frontend dépend de la story backend dont elle consomme le contrat.
+# Deux voies : backend (1 à 5) et frontend (6 à 8). Dans chaque voie, les stories touchent le même code et s'enchaînent.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Backend : amis et blocage"
+description = "Deux utilisateurs deviennent amis par demande et acceptation, se retirent ou se bloquent, et voient la présence l'un de l'autre, par l'API de `core` que la story 6 consomme. Elle crée le service `core` (base, migrations, route Caddy, flux `CORE`, copie des profils) et branche `gateway` sur `delivery.<user_id>` et `rpc.gateway.presence.query`."
+verify = "Par `curl` et `websocat` sur la pile `compose` : A demande B par pseudo, B accepte, chacun reçoit `friendship.updated` puis `presence.updated` de l'autre ; A bloque B, B reçoit `friendship.updated` `removed` comme après un retrait ; une nouvelle demande de B répond `201` et reste absente de `GET /friend-requests` de A. `cargo test -p core` est vert, dont blocage et acceptation concurrents (`removed`, jamais `accepted`) et demandes croisées concurrentes (une seule amitié)."
+covers = ["E02-REQ-01", "E02-REQ-02", "E02-REQ-03", "E02-REQ-04", "E02-REQ-05", "E02-REQ-06", "E02-REQ-07", "E02-REQ-08", "E02-REQ-09", "E02-REQ-10", "E02-REQ-11", "E02-REQ-12", "E02-REQ-13", "E02-REQ-14", "E02-REQ-15", "E02-REQ-16", "E02-REQ-17", "E01-REQ-31", "E01-REQ-33", "E01-REQ-45"]
+invariants = ["INV-1", "INV-5"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/arch-epic-amis-et-mp.md",
+  "docs/adr/ADR-0006-sujets-nats-core-hors-des-flux.md",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/arch-epic-amis-et-mp.md (AD-30, AD-31, AD-32, AD-34)",
+  "architecture — docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml",
+  "adr — docs/adr/ADR-0006-sujets-nats-core-hors-des-flux.md",
+]
+after = ["1.13"]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Backend : MP en temps réel"
+description = "Deux amis ouvrent leur MP, envoient, éditent et suppriment des messages livrés en temps réel dans un ordre unique, et un client rattrape tout changement manqué par `/changes`. Elle pose aussi les routes de la sonde OKR-1 (`/clock`, `/latency-samples`) que la story 7 appelle."
+verify = "Par `curl` et `websocat` : A ouvre le MP avec B, envoie un message, B reçoit `message.created` ; édition et suppression livrent `message.updated`, le message supprimé revient sans contenu dans `/messages` et `/changes` ; après un retrait d'ami, le MP reste lisible et l'envoi répond `403 dm_refused` ; un tiers reçoit `404`. `cargo test -p core` est vert : 20 envois concurrents donnent `seq` 1 à 20 sans trou ; même `Idempotency-Key` deux fois, un seul message ; un envoi concurrent de `/changes` revient au `/changes` suivant."
+covers = ["E02-REQ-06", "E02-REQ-18", "E02-REQ-19", "E02-REQ-20", "E02-REQ-21", "E02-REQ-22", "E02-REQ-23", "E02-REQ-24", "E02-REQ-25", "E02-REQ-26", "E02-REQ-27", "E02-REQ-28", "E02-REQ-29", "E02-REQ-30", "E02-REQ-31", "E02-REQ-32", "E02-REQ-43"]
+okrs = ["OKR-1"]
+invariants = ["INV-1", "INV-2", "INV-3", "INV-4", "INV-5", "INV-7"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/arch-epic-amis-et-mp.md",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/arch-epic-amis-et-mp.md (AD-29, AD-30, AD-31, AD-35, AD-36)",
+  "architecture — docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml",
+]
+after = [1]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Backend : « vu » et « en train d'écrire »"
+description = "Un ami voit « vu » sous ses messages lus par l'autre et reçoit « en train d'écrire » quand l'autre tape, sans que ces signaux touchent `seq`. Elle ajoute la trame client `typing` à `gateway`."
+verify = "Par `curl` et `websocat` : B pose sa position de lecture, A reçoit `read_marker.updated` ; une position plus ancienne laisse la position enregistrée ; une trame `typing` de B livre `typing.started` à A, une seconde trame dans les 3 s ne livre rien ; après un retrait d'ami, ni `typing.started` ni `read_marker.updated` n'atteignent l'autre."
+covers = ["E02-REQ-33", "E02-REQ-34", "E02-REQ-35"]
+invariants = ["INV-1", "INV-2", "INV-5"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/arch-epic-amis-et-mp.md",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/arch-epic-amis-et-mp.md (AD-32, AD-33)",
+  "architecture — docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml",
+]
+after = [2]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 4
+type = "story"
+title = "Backend : compte supprimé et export dans core"
+description = "Après la suppression d'un compte, ses messages restent lisibles sans auteur identifiable et ses relations disparaissent de `core` ; un export contient ses amitiés, ses blocages et ses messages. `core` consomme `identity.user.deleted` et `identity.export.requested`."
+verify = "Par `curl` : A et B échangent, A supprime son compte ; B lit toujours le MP, `author_id` vaut `null` sur les messages de A, `GET /friends` de B ne montre plus A ; un export de B contient `core.friendships`, `core.blocks` et `core.messages`. `cargo test -p core` est vert : un envoi concurrent de la suppression finit anonymisé."
+covers = ["E02-REQ-38", "E02-REQ-39", "E02-REQ-40", "E02-REQ-41", "E01-REQ-36", "E01-REQ-42"]
+invariants = ["INV-7"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/arch-epic-amis-et-mp.md",
+  "docs/adr/ADR-0005-consommateur-sans-perte.md",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/arch-epic-amis-et-mp.md (AD-34)",
+  "architecture — docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml",
+  "architecture — docs/initiative-messagerie/tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/arch-epic-comptes-et-profils.md (AD-28)",
+]
+after = [3, "1.12"]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 5
+type = "story"
+title = "Backend : test de charge"
+description = "Un test k6 rejouable mesure la latence de livraison d'un MP à 50 utilisateurs connectés et échoue au-dessus de 1 s au p95 (OKR-1 Passable). `gateway` journalise son nombre de connexions (OKR-2)."
+verify = "`docker compose run k6` sur la pile `compose` : d'abord une seule connexion, puis 50 utilisateurs en MP ; le rapport donne le p95 de la latence, l'écart à 300 ms et le nombre de connectés lu dans les journaux de `gateway` ; le seuil `p(95)<1000` passe."
+covers = ["E02-REQ-42"]
+okrs = ["OKR-1", "OKR-2"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/arch-epic-amis-et-mp.md",
+  "docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml",
+  "docs/veille/k6-test-de-charge.md",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/arch-epic-amis-et-mp.md (AD-35), section Stack",
+  "research — docs/veille/k6-test-de-charge.md",
+]
+after = [4]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 6
+type = "story"
+title = "Frontend : amis et blocage"
+description = "Un utilisateur demande un ami par pseudo, accepte, refuse ou annule une demande, retire un ami, bloque et débloque, et voit la présence de ses amis en direct dans le client Lit. Elle consomme l'API et les trames de la story 1."
+verify = "Dans deux navigateurs : A demande B, B accepte, chacun voit l'autre dans sa liste avec sa présence ; B passe hors ligne, A le voit hors ligne ; A bloque B, B voit l'amitié disparaître comme après un retrait."
+covers = ["E02-REQ-01", "E02-REQ-02", "E02-REQ-03", "E02-REQ-04", "E02-REQ-05", "E02-REQ-06", "E02-REQ-07", "E02-REQ-08", "E02-REQ-09", "E02-REQ-10", "E02-REQ-11", "E02-REQ-14", "E02-REQ-15", "E02-REQ-16", "E02-REQ-17", "E01-REQ-33"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/arch-epic-amis-et-mp.md",
+  "docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml",
+]
+notes = ["Open question de l'epic : ux-epic de E02 laissé ouvert ; à trancher avant cette story."]
+after = [1, "1.11"]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 7
+type = "story"
+title = "Frontend : MP en temps réel"
+description = "Un utilisateur ouvre un MP avec un ami, envoie, édite et supprime ses messages, et voit ceux de l'ami arriver en direct, sans trou après une coupure. Elle consomme l'API de la story 2 : resynchronisation par `/changes` (trou de `seq`, reconnexion, focus, 60 s), écart d'horloge et échantillons de latence."
+verify = "Dans deux navigateurs : A envoie, B voit le message en direct ; A édite puis supprime, B voit le changement ; réseau de B coupé pendant deux messages puis rétabli, B voit les deux messages dans l'ordre ; un message de 2 001 caractères affiche son refus ; `latency_samples` reçoit des lignes."
+covers = ["E02-REQ-18", "E02-REQ-19", "E02-REQ-20", "E02-REQ-21", "E02-REQ-22", "E02-REQ-23", "E02-REQ-24", "E02-REQ-25", "E02-REQ-26", "E02-REQ-27", "E02-REQ-28", "E02-REQ-29", "E02-REQ-30", "E02-REQ-31", "E02-REQ-43"]
+okrs = ["OKR-1"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/arch-epic-amis-et-mp.md",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/arch-epic-amis-et-mp.md (AD-29, AD-35), section Component and state flows",
+  "architecture — docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml",
+]
+after = [2, 6]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 8
+type = "story"
+title = "Frontend : « vu », « en train d'écrire » et compte supprimé"
+description = "Un utilisateur voit « vu » sous ses messages lus et « en train d'écrire » quand son ami tape, et les messages d'un compte supprimé portent « Utilisateur supprimé ». Elle consomme les stories 3 et 4."
+verify = "Dans deux navigateurs : B lit, A voit « vu » sous son dernier message ; B tape, A voit « en train d'écrire », qui disparaît 5 s après ou à l'arrivée du message ; A supprime son compte, B voit « Utilisateur supprimé » au rechargement."
+covers = ["E02-REQ-33", "E02-REQ-35", "E02-REQ-36", "E02-REQ-37", "E02-REQ-39"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/arch-epic-amis-et-mp.md",
+  "docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml",
+]
+after = [3, 4, 7]
+hitl = false
+risk = "low"
+refine = true

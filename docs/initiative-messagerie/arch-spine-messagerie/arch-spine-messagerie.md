@@ -150,7 +150,7 @@ Sondes des OKR :
 
 | OKR | Sonde | Service |
 |---|---|---|
-| OKR-1 | `core` horodate la réception du message. Le client envoie un échantillon de délais d'affichage par une route HTTP de `core`, fixée par l'`arch-epic` de E02. | `core`, client |
+| OKR-1 | `core` horodate la réception du message. Le client envoie un échantillon de délais d'affichage par `POST /api/core/latency-samples` (AD-35 de l'[arch-epic de E02](../tickets/epic-amis-et-mp/arch-epic-amis-et-mp/arch-epic-amis-et-mp.md)). | `core`, client |
 | OKR-2 | `gateway` compte les connexions ouvertes. | `gateway` |
 | OKR-3, OKR-4, OKR-5 | Scores, horodatages d'envoi et de masquage, décisions des modérateurs au journal d'audit. | `core` |
 
@@ -470,17 +470,17 @@ erDiagram
 | API HTTP de `identity` | écrit | E01 | [contract.yaml](../tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/contract.yaml) |
 | Événements de Profil et RGPD, transport de l'export | écrit | E01 | [contract.yaml](../tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/contract.yaml) |
 | Envoi de fichier, URL signée, suppression de fichier | écrit | E01 ; E07 l'étend | [contract.yaml](../tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/contract.yaml) |
-| Signaux de présence et de saisie | présence écrite ; saisie à écrire par E02 | E01, E02 | [contract.yaml](../tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/contract.yaml) |
-| Événements WebSocket vers le client | à écrire | E02 | `arch-epic` de E02 (à créer) |
-| Événements de Message, `seq`, resynchronisation | à écrire | E02 | `arch-epic` de E02 (à créer) |
-| API HTTP de `core` | à écrire | E02 | `arch-epic` de E02 (à créer) |
+| Signaux de présence et de saisie | écrit | E01, E02 | [contract.yaml de E01](../tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/contract.yaml), [contract.yaml de E02](../tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml) |
+| Événements WebSocket vers le client | écrit | E02 | [contract.yaml](../tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml) |
+| Événements de Message, `seq`, resynchronisation | écrit | E02 | [contract.yaml](../tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml) |
+| API HTTP de `core` | écrit | E02 ; E03 à E10 l'étendent | [contract.yaml](../tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml) |
 | Porte de modération : états `pending` et `in_review` | à écrire | E04 ; E09 y branche le score | `arch-epic` de E04 (à créer) |
 | Requête de score du `classifier` | à écrire | E09 | `arch-epic` de E09 (à créer) |
 | Webhook entrant | à écrire | E10 | `arch-epic` de E10 (à créer) |
 
 ## Capability map
 
-Les décisions qui lient `all` valent pour chaque epic : AD-1, AD-2, AD-3, AD-4, AD-6, AD-7, AD-11, AD-15, AD-17, AD-18. S'y ajoutent trois décisions de l'[arch-epic de E01](../tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/arch-epic-comptes-et-profils.md) : flux JetStream par producteur (AD-19), jeton d'accès EdDSA (AD-20), export par Object Store (AD-28). L'avatar lisible par tout utilisateur connecté (AD-27) lie E02 à E10. La colonne « Décisions propres » liste les autres, d'après leurs `Binds`.
+Les décisions qui lient `all` valent pour chaque epic : AD-1, AD-2, AD-3, AD-4, AD-6, AD-7, AD-11, AD-15, AD-17, AD-18. S'y ajoutent trois décisions de l'[arch-epic de E01](../tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/arch-epic-comptes-et-profils.md) : flux JetStream par producteur (AD-19), jeton d'accès EdDSA (AD-20), export par Object Store (AD-28). L'avatar lisible par tout utilisateur connecté (AD-27) lie E02 à E10. De l'[arch-epic de E02](../tickets/epic-amis-et-mp/arch-epic-amis-et-mp/arch-epic-amis-et-mp.md) : changement numéroté et resynchronisation (AD-29), livraison directe après le commit (AD-30), messages d'un compte supprimé anonymisés (AD-34) et envoi idempotent (AD-36) lient E02 à E10 selon leurs `Binds`. La colonne « Décisions propres » liste les autres, d'après leurs `Binds`.
 
 | Epic | Services | Décisions propres |
 |---|---|---|
@@ -501,7 +501,6 @@ Les décisions qui lient `all` valent pour chaque epic : AD-1, AD-2, AD-3, AD-4,
 |---|---|---|
 | Schémas de tables, routes et charges utiles | chaque epic | `arch-epic` de l'epic |
 | Service d'e-mail du serveur : Brevo ou Mailjet, offres gratuites sans carte d'après la [veille](../../veille/proxy-crates-email.md) ; Resend non confirmé | E01 | Premier envoi d'e-mail hors du PC local |
-| Forme de la resynchronisation après un trou de `seq` ; route de la sonde OKR-1 | E02 | `arch-epic` de E02 |
 | Livraison par conversation plutôt que par destinataire | E04 | Le test de charge de E04 manque OKR-1 Bon à 500 connectés |
 | Service qui envoie les Web Push | E08 | `arch-epic` de E08 |
 | Bornes en configuration : plafonds de la garde de sortie (E06), file du `classifier` (E09) | E06, E09 | `arch-epic` de chaque epic |
@@ -511,7 +510,7 @@ Les décisions qui lient `all` valent pour chaque epic : AD-1, AD-2, AD-3, AD-4,
 | Questions produit du PRD : OQ-1, OQ-2, OQ-3, OQ-7, OQ-8, OQ-9 | porteur du produit | Échéances fixées dans le [PRD](../prd-messagerie/prd-messagerie.md#deferred-decisions-and-risks) |
 | Fournisseur cloud et stockage objet (OQ-6) | Winston et porteur du produit | Décision d'héberger hors du serveur du porteur du produit |
 | Caractéristiques du serveur, limites par conteneur, sauvegardes | porteur du produit | Premier déploiement sur le serveur |
-| Métriques au-delà des journaux | E02 | Un test de charge exige des mesures que les journaux ne donnent pas |
+| Pile de métriques (Prometheus, OpenTelemetry) | Winston, par ADR | Un test de charge exige une mesure que journaux et échantillons de latence ne donnent pas (AD-35 de l'`arch-epic` de E02) |
 
 ## Open questions
 
