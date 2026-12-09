@@ -3,7 +3,7 @@ title: 'Backend : pseudo et avatar'
 type: feature
 ticket: '5'
 created: '2026-12-09'
-status: built
+status: done
 baseline_revision: 'd4e4f97708d48fe33ce119fe45b778e9039b1217'
 route: full
 route_source: pinned

@@ -3,7 +3,7 @@ title: 'Backend : présence'
 type: feature
 ticket: '7'
 created: '2026-12-09'
-status: built
+status: done
 baseline_revision: '1845ec4dd23c1ccfd37fb921f57eb8b18b078a90'
 route: full
 route_source: pinned

@@ -3,7 +3,7 @@ title: 'Backend : mot de passe et e-mail'
 type: feature
 ticket: '3'
 created: '2026-12-09'
-status: built
+status: done
 baseline_revision: '10a5175dd7110bf4ff407a2254629c80ead53b48'
 route: full
 route_source: pinned

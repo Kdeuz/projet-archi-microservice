@@ -3,7 +3,7 @@ title: 'Backend : suppression du compte'
 type: feature
 ticket: '10'
 created: '2026-12-09'
-status: built
+status: done
 baseline_revision: 'df583bc27b920a81c83a1745f659c389f608c7df'
 route: full
 route_source: pinned

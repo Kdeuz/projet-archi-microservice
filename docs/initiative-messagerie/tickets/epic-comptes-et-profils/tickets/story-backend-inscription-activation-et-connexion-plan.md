@@ -3,7 +3,7 @@ title: 'Backend : inscription, activation et connexion'
 type: feature
 ticket: '1'
 created: '2026-12-08'
-status: built
+status: done
 baseline_revision: 'da292ce6cf6755bd3c8ca259ef418269509ed787'
 route: full
 route_source: pinned

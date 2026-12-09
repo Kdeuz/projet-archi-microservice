@@ -3,7 +3,7 @@ title: 'Backend : export des données'
 type: feature
 ticket: '9'
 created: '2026-12-09'
-status: built
+status: done
 baseline_revision: '1826c4eb3412c639df6e2cc26b69406dd6ed1aca'
 route: full
 route_source: pinned
