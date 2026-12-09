@@ -1,0 +1,428 @@
+//! Tests d'intégration de `media`. Base : `DATABASE_URL` (`compose.test.yaml`, voir
+//! `services/identity/tests/api.rs`).
+
+use std::path::PathBuf;
+
+use axum::{
+    Router,
+    body::Body,
+    http::{Request, StatusCode, header},
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use common::{
+    Claims,
+    consumer::{self, Envelope},
+    ticket::{TicketClaims, sign_upload},
+};
+use ed25519_dalek::SigningKey;
+use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
+use media::{MIGRATOR, config::Config, events, router, state::AppState};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+const KID: &str = "test-1";
+
+fn encoding_key(seed: u8) -> EncodingKey {
+    let mut der = vec![
+        0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04,
+        0x20,
+    ];
+    der.extend_from_slice(&[seed; 32]);
+    EncodingKey::from_ed_der(&der)
+}
+
+fn public_keys(seed: u8) -> String {
+    let public = SigningKey::from_bytes(&[seed; 32])
+        .verifying_key()
+        .to_bytes();
+    format!("{KID}={}", STANDARD.encode(public))
+}
+
+/// Un PNG minimal de 1x1 pixel, complété jusqu'à `size` octets.
+fn png(size: usize) -> Vec<u8> {
+    let mut b = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    b.resize(size.max(8), 0);
+    b
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+struct Media {
+    app: Router,
+    pool: PgPool,
+    dir: PathBuf,
+}
+
+struct Reply {
+    status: StatusCode,
+    headers: axum::http::HeaderMap,
+    body: Vec<u8>,
+}
+
+impl Reply {
+    fn json(&self) -> Value {
+        serde_json::from_slice(&self.body).unwrap_or(Value::Null)
+    }
+}
+
+impl Media {
+    async fn new(pool: PgPool) -> Self {
+        let dir = std::env::temp_dir().join(format!("media-test-{}", Uuid::now_v7()));
+        let keys = public_keys(7);
+        let config = Config::from_lookup(|k| match k {
+            "DATABASE_URL" => Some("postgres://unused".into()),
+            "NATS_URL" => Some("nats://127.0.0.1:1".into()),
+            "IDENTITY_JWT_PUBLIC_KEYS" => Some(keys.clone()),
+            "MEDIA_TICKET_PUBLIC_KEYS" => Some(keys.clone()),
+            "FILES_DIR" => Some(dir.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .unwrap();
+        let state = AppState::new(pool.clone(), &config).unwrap();
+        Self {
+            app: router(state),
+            pool,
+            dir,
+        }
+    }
+
+    async fn send(&self, req: Request<Body>) -> Reply {
+        use http_body_util::BodyExt;
+        let response = self.app.clone().oneshot(req).await.unwrap();
+        let (parts, body) = response.into_parts();
+        Reply {
+            status: parts.status,
+            headers: parts.headers,
+            body: body.collect().await.unwrap().to_bytes().to_vec(),
+        }
+    }
+
+    fn ticket(&self, owner: Uuid, max_bytes: u64) -> String {
+        sign_upload(
+            KID,
+            &encoding_key(7),
+            "identity",
+            "avatar",
+            owner,
+            max_bytes,
+            vec!["image/jpeg".into(), "image/png".into()],
+            300,
+        )
+        .unwrap()
+        .0
+    }
+
+    async fn upload(&self, ticket: &str, body: Vec<u8>) -> Reply {
+        self.send(
+            Request::post(format!("/files?ticket={ticket}"))
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+    }
+
+    fn access_token(&self, seed: u8, kid: &str, aud: &str, exp_offset: i64) -> String {
+        let iat = now();
+        let claims = Claims {
+            iss: "identity".into(),
+            aud: aud.into(),
+            sub: Uuid::now_v7(),
+            sid: Uuid::now_v7(),
+            iat,
+            exp: (iat as i64 + exp_offset) as u64,
+        };
+        let mut header = Header::new(Algorithm::EdDSA);
+        header.kid = Some(kid.to_owned());
+        encode(&header, &claims, &encoding_key(seed)).unwrap()
+    }
+
+    async fn get_avatar(&self, id: Uuid, token: Option<&str>) -> Reply {
+        let mut req = Request::get(format!("/avatars/{id}"));
+        if let Some(t) = token {
+            req = req.header(header::COOKIE, format!("access_token={t}"));
+        }
+        self.send(req.body(Body::empty()).unwrap()).await
+    }
+
+    async fn count(&self, sql: &'static str) -> i64 {
+        sqlx::query_scalar(sql).fetch_one(&self.pool).await.unwrap()
+    }
+
+    fn files_on_disk(&self) -> usize {
+        std::fs::read_dir(&self.dir).map(|d| d.count()).unwrap_or(0)
+    }
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn accepted_upload_stores_file_row_and_event(pool: PgPool) {
+    let m = Media::new(pool).await;
+    let owner = Uuid::now_v7();
+    let r = m.upload(&m.ticket(owner, 2_097_152), png(10_240)).await;
+    assert_eq!(r.status, StatusCode::CREATED);
+    let file_id: Uuid = r.json()["file_id"].as_str().unwrap().parse().unwrap();
+    assert_eq!(m.files_on_disk(), 1);
+    assert_eq!(m.count("SELECT count(*) FROM files").await, 1);
+    let payload: Value =
+        sqlx::query_scalar("SELECT payload FROM outbox_events WHERE subject = 'media.file.stored'")
+            .fetch_one(&m.pool)
+            .await
+            .unwrap();
+    assert_eq!(payload["file_id"], json!(file_id));
+    assert_eq!(payload["owner_id"], json!(owner));
+    assert_eq!(payload["purpose"], "avatar");
+    assert_eq!(payload["size_bytes"], 10_240);
+    assert!(payload["ticket_id"].is_string());
+    assert!(payload["export_id"].is_null());
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn fake_type_is_415_and_nothing_is_written(pool: PgPool) {
+    let m = Media::new(pool).await;
+    // PDF renommé `.png` : le type vient des octets, jamais de l'extension.
+    let r = m
+        .upload(
+            &m.ticket(Uuid::now_v7(), 2_097_152),
+            b"%PDF-1.7 fake".to_vec(),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert_eq!(r.json()["code"], "unsupported_type");
+    assert_eq!(m.files_on_disk(), 0);
+    assert_eq!(m.count("SELECT count(*) FROM files").await, 0);
+    assert_eq!(m.count("SELECT count(*) FROM outbox_events").await, 0);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn too_large_is_413_and_nothing_is_written(pool: PgPool) {
+    let m = Media::new(pool).await;
+    let r = m
+        .upload(&m.ticket(Uuid::now_v7(), 2_097_152), png(3 * 1024 * 1024))
+        .await;
+    assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(r.json()["code"], "file_too_large");
+    assert_eq!(m.files_on_disk(), 0);
+    assert_eq!(m.count("SELECT count(*) FROM files").await, 0);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn too_large_without_content_length_is_cut_while_reading(pool: PgPool) {
+    let m = Media::new(pool).await;
+    let ticket = m.ticket(Uuid::now_v7(), 1000);
+    let chunks = (0..5).map(|_| Ok::<_, std::io::Error>(axum::body::Bytes::from(vec![0u8; 400])));
+    let body = Body::from_stream(futures_util::stream::iter(chunks));
+    let r = m
+        .send(
+            Request::post(format!("/files?ticket={ticket}"))
+                .body(body)
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(m.files_on_disk(), 0);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn reused_ticket_is_403(pool: PgPool) {
+    let m = Media::new(pool).await;
+    let ticket = m.ticket(Uuid::now_v7(), 2_097_152);
+    assert_eq!(
+        m.upload(&ticket, png(100)).await.status,
+        StatusCode::CREATED
+    );
+    let r = m.upload(&ticket, png(100)).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(r.json()["code"], "ticket_invalid");
+    assert_eq!(m.count("SELECT count(*) FROM files").await, 1);
+}
+
+fn custom_ticket(seed: u8, kid: &str, aud: &str, exp_offset: i64) -> String {
+    let iat = now();
+    let claims = TicketClaims {
+        iss: "identity".into(),
+        aud: aud.into(),
+        jti: Uuid::now_v7(),
+        iat,
+        exp: (iat as i64 + exp_offset) as u64,
+        act: "upload".into(),
+        purpose: "avatar".into(),
+        owner_id: Uuid::now_v7(),
+        max_bytes: 2_097_152,
+        types: vec!["image/png".into()],
+    };
+    let mut header = Header::new(Algorithm::EdDSA);
+    header.kid = Some(kid.to_owned());
+    encode(&header, &claims, &encoding_key(seed)).unwrap()
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn expired_ticket_is_403(pool: PgPool) {
+    let m = Media::new(pool).await;
+    let r = m
+        .upload(&custom_ticket(7, KID, "media", -5), png(100))
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(r.json()["code"], "ticket_invalid");
+    assert_eq!(m.files_on_disk(), 0);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn unknown_kid_is_403(pool: PgPool) {
+    let m = Media::new(pool).await;
+    let r = m
+        .upload(&custom_ticket(7, "inconnu", "media", 300), png(100))
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(r.json()["code"], "ticket_invalid");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn wrong_audience_is_403(pool: PgPool) {
+    let m = Media::new(pool).await;
+    let r = m
+        .upload(&custom_ticket(7, KID, "messagerie", 300), png(100))
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(r.json()["code"], "ticket_invalid");
+    // Sans billet : même réponse.
+    let r = m
+        .send(Request::post("/files").body(Body::from(png(10))).unwrap())
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn avatar_is_served_with_a_valid_token(pool: PgPool) {
+    let m = Media::new(pool).await;
+    let bytes = png(500);
+    let r = m
+        .upload(&m.ticket(Uuid::now_v7(), 2_097_152), bytes.clone())
+        .await;
+    let id: Uuid = r.json()["file_id"].as_str().unwrap().parse().unwrap();
+    let token = m.access_token(7, KID, "messagerie", 900);
+    let r = m.get_avatar(id, Some(&token)).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.body, bytes);
+    assert_eq!(r.headers[header::CONTENT_TYPE], "image/png");
+    assert_eq!(
+        r.headers[header::CACHE_CONTROL],
+        "private, max-age=86400, immutable"
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn avatar_without_or_with_a_bad_token_is_401(pool: PgPool) {
+    let m = Media::new(pool).await;
+    let r = m
+        .upload(&m.ticket(Uuid::now_v7(), 2_097_152), png(50))
+        .await;
+    let id: Uuid = r.json()["file_id"].as_str().unwrap().parse().unwrap();
+    assert_eq!(
+        m.get_avatar(id, None).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    for token in [
+        m.access_token(7, KID, "messagerie", -5),
+        m.access_token(7, "inconnu", "messagerie", 900),
+        m.access_token(7, KID, "media", 900),
+        m.access_token(8, KID, "messagerie", 900),
+    ] {
+        let r = m.get_avatar(id, Some(&token)).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    }
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn unknown_id_and_export_purpose_are_404(pool: PgPool) {
+    let m = Media::new(pool).await;
+    let token = m.access_token(7, KID, "messagerie", 900);
+    assert_eq!(
+        m.get_avatar(Uuid::now_v7(), Some(&token)).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let id = Uuid::now_v7();
+    std::fs::create_dir_all(&m.dir).unwrap();
+    std::fs::write(m.dir.join(id.to_string()), png(20)).unwrap();
+    sqlx::query(
+        "INSERT INTO files (id, owner_id, purpose, content_type, size_bytes) \
+         VALUES ($1, $2, 'export', 'application/zip', 20)",
+    )
+    .bind(id)
+    .bind(Uuid::now_v7())
+    .execute(&m.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        m.get_avatar(id, Some(&token)).await.status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+fn released(file_id: Uuid) -> Envelope {
+    Envelope {
+        id: Uuid::now_v7(),
+        kind: "identity.file.released".into(),
+        version: 1,
+        occurred_at: "2026-12-09T00:00:00.000000Z".into(),
+        producer: "identity".into(),
+        data: json!({ "file_id": file_id }),
+    }
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn file_released_deletes_row_and_file_once(pool: PgPool) {
+    let m = Media::new(pool).await;
+    let r = m
+        .upload(&m.ticket(Uuid::now_v7(), 2_097_152), png(50))
+        .await;
+    let id: Uuid = r.json()["file_id"].as_str().unwrap().parse().unwrap();
+    let handler = events::Handler {
+        files_dir: m.dir.clone(),
+    };
+    let envelope = released(id);
+    assert!(
+        consumer::process(&m.pool, &handler, &envelope)
+            .await
+            .unwrap()
+    );
+    assert_eq!(m.count("SELECT count(*) FROM files").await, 0);
+    assert_eq!(m.files_on_disk(), 0);
+    // Rejoué, puis fichier déjà absent : aucun échec.
+    assert!(
+        !consumer::process(&m.pool, &handler, &envelope)
+            .await
+            .unwrap()
+    );
+    assert!(
+        consumer::process(&m.pool, &handler, &released(id))
+            .await
+            .unwrap()
+    );
+    assert_eq!(m.count("SELECT count(*) FROM processed_events").await, 2);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn ticket_replayed_after_its_file_was_released_is_403(pool: PgPool) {
+    let m = Media::new(pool).await;
+    let ticket = m.ticket(Uuid::now_v7(), 2_097_152);
+    let r = m.upload(&ticket, png(50)).await;
+    assert_eq!(r.status, StatusCode::CREATED);
+    let id: Uuid = r.json()["file_id"].as_str().unwrap().parse().unwrap();
+    let handler = events::Handler {
+        files_dir: m.dir.clone(),
+    };
+    consumer::process(&m.pool, &handler, &released(id))
+        .await
+        .unwrap();
+    assert_eq!(m.count("SELECT count(*) FROM files").await, 0);
+    let r = m.upload(&ticket, png(50)).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(r.json()["code"], "ticket_invalid");
+    assert_eq!(m.files_on_disk(), 0);
+}

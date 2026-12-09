@@ -95,4 +95,24 @@ impl TokenSigner {
         header.kid = Some(self.kid.clone());
         encode(&header, &claims, &self.key).map_err(Problem::internal)
     }
+
+    /// Billet `upload` d'avatar (AD-10) : signé par la même clé, audience `media`.
+    pub fn sign_upload_ticket(
+        &self,
+        owner_id: Uuid,
+        max_bytes: u64,
+        types: Vec<String>,
+        ttl_seconds: u64,
+    ) -> Result<(String, common::ticket::TicketClaims), Problem> {
+        common::ticket::sign_upload(
+            &self.kid,
+            &self.key,
+            common::auth::ISSUER,
+            common::ticket::PURPOSE_AVATAR,
+            owner_id,
+            max_bytes,
+            types,
+            ttl_seconds,
+        )
+    }
 }

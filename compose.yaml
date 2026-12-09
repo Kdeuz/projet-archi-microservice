@@ -1,5 +1,5 @@
-# Pile de base : `web` (Caddy), `postgres`, `nats`, `mailpit`, `identity`.
-# Les services `gateway` et `media` arrivent avec les stories 5 et 7 ; leurs routes Caddy existent déjà.
+# Pile de base : `web` (Caddy), `postgres`, `nats`, `mailpit`, `identity`, `media`.
+# Le service `gateway` arrive avec la story 7 ; sa route Caddy existe déjà.
 name: messagerie
 
 services:
@@ -26,6 +26,7 @@ services:
       POSTGRES_DB: identity
     volumes:
       - postgres-data:/var/lib/postgresql
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d identity"]
       interval: 5s
@@ -96,6 +97,35 @@ services:
     cpus: 1
     restart: unless-stopped
 
+  media:
+    build:
+      context: .
+      dockerfile: services/media/Dockerfile
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-messagerie}:${POSTGRES_PASSWORD}@postgres:5432/media
+      BIND_ADDR: 0.0.0.0:8080
+      NATS_URL: nats://nats:4222
+      FILES_DIR: /data/files
+      IDENTITY_JWT_PUBLIC_KEYS: ${IDENTITY_JWT_PUBLIC_KEYS:?générer une clé, voir .env.example}
+      MEDIA_TICKET_PUBLIC_KEYS: ${MEDIA_TICKET_PUBLIC_KEYS:-${IDENTITY_JWT_PUBLIC_KEYS}}
+      RUST_LOG: ${RUST_LOG:-info}
+    volumes:
+      - media-files:/data/files
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/media", "--healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 256m
+    cpus: 1
+    restart: unless-stopped
+
 volumes:
   postgres-data:
   nats-data:
+  media-files:

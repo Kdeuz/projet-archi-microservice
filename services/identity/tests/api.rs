@@ -12,6 +12,7 @@ use identity::{MIGRATOR, config::Config, purge, router, state::AppState};
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
 use tower::ServiceExt;
+use uuid::Uuid;
 
 const SEED: [u8; 32] = [7; 32];
 
@@ -196,6 +197,18 @@ impl Api {
     async fn post_json_cookie(&self, path: &str, body: Value, cookie: &str) -> Reply {
         self.send(
             Request::post(path)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, cookie)
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+    }
+
+    /// PATCH JSON avec les cookies d'une session.
+    async fn patch_json_cookie(&self, path: &str, body: Value, cookie: &str) -> Reply {
+        self.send(
+            Request::patch(path)
                 .header(header::CONTENT_TYPE, "application/json")
                 .header(header::COOKIE, cookie)
                 .body(Body::from(body.to_string()))
@@ -1404,4 +1417,274 @@ async fn email_change_requests_are_limited_to_three_per_hour_per_address(pool: P
         (StatusCode::TOO_MANY_REQUESTS, "rate_limited")
     );
     assert!(r.headers.contains_key(header::RETRY_AFTER));
+}
+
+// ---------------------------------------------------------------- pseudo et avatar
+
+use common::consumer::{self, Envelope};
+
+fn stored_event(file_id: Uuid, owner: Uuid, purpose: &str) -> Envelope {
+    Envelope {
+        id: Uuid::now_v7(),
+        kind: "media.file.stored".into(),
+        version: 1,
+        occurred_at: "2026-12-09T00:00:00.000000Z".into(),
+        producer: "media".into(),
+        data: json!({
+            "file_id": file_id, "owner_id": owner, "purpose": purpose,
+            "ticket_id": Uuid::now_v7(), "export_id": null, "size_bytes": 10
+        }),
+    }
+}
+
+async fn user_id(api: &Api, username: &str) -> Uuid {
+    sqlx::query_scalar("SELECT id FROM users WHERE username = $1")
+        .bind(username)
+        .fetch_one(&api.pool)
+        .await
+        .unwrap()
+}
+
+async fn outbox_payloads(api: &Api, subject: &str) -> Vec<Value> {
+    sqlx::query_scalar(
+        "SELECT payload FROM outbox_events WHERE subject = $1 ORDER BY created_at, id",
+    )
+    .bind(subject)
+    .fetch_all(&api.pool)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn patch_me_changes_the_username_and_writes_profile_updated(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let (cookie, _) = api.active_session("neo@example.com", "neo").await;
+    let before = api
+        .count("SELECT count(*) FROM outbox_events WHERE subject = 'identity.profile.updated'")
+        .await;
+    let r = api
+        .patch_json_cookie("/me", json!({ "username": "neo.2" }), &cookie)
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.json()["username"], "neo.2");
+    assert_eq!(r.json()["email"], "neo@example.com");
+    let me = api.get("/me", Some(&cookie)).await;
+    assert_eq!(me.json(), r.json());
+    let events = outbox_payloads(&api, "identity.profile.updated").await;
+    assert_eq!(events.len() as i64, before + 1);
+    let last = events.last().unwrap();
+    assert_eq!(last["username"], "neo.2");
+    assert!(last["avatar_file_id"].is_null());
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn patch_me_with_a_taken_username_is_409_and_changes_nothing(pool: PgPool) {
+    let api = Api::new(pool).await;
+    api.active_session("bob@example.com", "bob").await;
+    let (cookie, _) = api.active_session("neo@example.com", "neo").await;
+    let r = api
+        .patch_json_cookie("/me", json!({ "username": "bob" }), &cookie)
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.code(), "username_taken");
+    assert_eq!(
+        api.get("/me", Some(&cookie)).await.json()["username"],
+        "neo"
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn patch_me_with_a_non_conforming_username_is_422(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let (cookie, _) = api.active_session("neo@example.com", "neo").await;
+    for bad in ["Neo", "ab", "abcdefghijklmnop"] {
+        let r = api
+            .patch_json_cookie("/me", json!({ "username": bad }), &cookie)
+            .await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+        assert_eq!(r.code(), "invalid_username");
+    }
+    assert_eq!(
+        api.get("/me", Some(&cookie)).await.json()["username"],
+        "neo"
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn patch_me_without_a_token_is_401(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let r = api
+        .send(
+            Request::patch("/me")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "username": "neo" }).to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn upload_ticket_has_the_contract_fields_and_lasts_five_minutes(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let (cookie, _) = api.active_session("neo@example.com", "neo").await;
+    let r = api.post_cookie("/me/avatar-upload-tickets", &cookie).await;
+    assert_eq!(r.status, StatusCode::CREATED);
+    let body = r.json();
+    let ticket = body["ticket"].as_str().unwrap();
+    assert_eq!(
+        body["upload_url"],
+        format!("/api/media/files?ticket={ticket}")
+    );
+    assert!(body["expires_at"].as_str().unwrap().ends_with('Z'));
+
+    // Le billet se vérifie comme `media` le fait, avec la clé publique d'`identity`.
+    let public = SigningKey::from_bytes(&SEED).verifying_key().to_bytes();
+    let verifier = common::ticket::TicketVerifier::from_env_value(&format!(
+        "test-1={}",
+        STANDARD.encode(public)
+    ))
+    .unwrap();
+    let claims = verifier.verify(ticket).unwrap();
+    assert_eq!(claims.aud, "media");
+    assert_eq!(claims.act, "upload");
+    assert_eq!(claims.purpose, "avatar");
+    assert_eq!(claims.owner_id, user_id(&api, "neo").await);
+    assert_eq!(claims.max_bytes, 2_097_152);
+    assert_eq!(claims.types, vec!["image/jpeg", "image/png"]);
+    assert_eq!(claims.exp - claims.iat, 300);
+    // Un billet n'est pas un jeton d'accès.
+    let as_access = api
+        .get("/me", Some(&format!("access_token={ticket}")))
+        .await;
+    assert_eq!(as_access.status, StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn upload_ticket_without_a_token_is_401(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let r = api
+        .send(
+            Request::post("/me/avatar-upload-tickets")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn file_stored_sets_the_avatar_and_releases_the_previous_one(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let (cookie, _) = api.active_session("neo@example.com", "neo").await;
+    let owner = user_id(&api, "neo").await;
+    let handler = identity::events::Handler;
+    let (first, second) = (Uuid::now_v7(), Uuid::now_v7());
+
+    let applied = consumer::process(&api.pool, &handler, &stored_event(first, owner, "avatar"))
+        .await
+        .unwrap();
+    assert!(applied);
+    assert_eq!(
+        api.get("/me", Some(&cookie)).await.json()["avatar_file_id"],
+        json!(first)
+    );
+    assert!(
+        outbox_payloads(&api, "identity.file.released")
+            .await
+            .is_empty()
+    );
+
+    consumer::process(&api.pool, &handler, &stored_event(second, owner, "avatar"))
+        .await
+        .unwrap();
+    assert_eq!(
+        api.get("/me", Some(&cookie)).await.json()["avatar_file_id"],
+        json!(second)
+    );
+    let released = outbox_payloads(&api, "identity.file.released").await;
+    assert_eq!(released, vec![json!({ "file_id": first })]);
+    let updated = outbox_payloads(&api, "identity.profile.updated").await;
+    let last = updated.last().unwrap();
+    assert_eq!(last["avatar_file_id"], json!(second));
+    assert_eq!(last["username"], "neo");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn file_stored_for_an_inactive_or_unknown_account_releases_the_new_file(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let handler = identity::events::Handler;
+    // Compte non vérifié.
+    api.register("late@example.com", "late", "secret").await;
+    let unverified = user_id(&api, "late").await;
+    let (a, b) = (Uuid::now_v7(), Uuid::now_v7());
+    consumer::process(&api.pool, &handler, &stored_event(a, unverified, "avatar"))
+        .await
+        .unwrap();
+    // Compte absent.
+    consumer::process(
+        &api.pool,
+        &handler,
+        &stored_event(b, Uuid::now_v7(), "avatar"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        outbox_payloads(&api, "identity.file.released").await,
+        vec![json!({ "file_id": a }), json!({ "file_id": b })]
+    );
+    let avatar: Option<Uuid> = sqlx::query_scalar("SELECT avatar_file_id FROM users WHERE id = $1")
+        .bind(unverified)
+        .fetch_one(&api.pool)
+        .await
+        .unwrap();
+    assert!(avatar.is_none());
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn file_stored_with_the_export_purpose_is_ignored(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let (cookie, _) = api.active_session("neo@example.com", "neo").await;
+    let owner = user_id(&api, "neo").await;
+    let before = api.count("SELECT count(*) FROM outbox_events").await;
+    consumer::process(
+        &api.pool,
+        &identity::events::Handler,
+        &stored_event(Uuid::now_v7(), owner, "export"),
+    )
+    .await
+    .unwrap();
+    assert!(api.get("/me", Some(&cookie)).await.json()["avatar_file_id"].is_null());
+    assert_eq!(
+        api.count("SELECT count(*) FROM outbox_events").await,
+        before
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn replayed_file_stored_has_one_effect_and_one_processed_row(pool: PgPool) {
+    let api = Api::new(pool).await;
+    api.active_session("neo@example.com", "neo").await;
+    let owner = user_id(&api, "neo").await;
+    let envelope = stored_event(Uuid::now_v7(), owner, "avatar");
+    let handler = identity::events::Handler;
+    assert!(
+        consumer::process(&api.pool, &handler, &envelope)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !consumer::process(&api.pool, &handler, &envelope)
+            .await
+            .unwrap()
+    );
+    assert_eq!(api.count("SELECT count(*) FROM processed_events").await, 1);
+    let updated = outbox_payloads(&api, "identity.profile.updated").await;
+    assert_eq!(
+        updated
+            .iter()
+            .filter(|p| !p["avatar_file_id"].is_null())
+            .count(),
+        1
+    );
 }

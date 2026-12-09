@@ -185,3 +185,106 @@ async fn running_relay_wakes_on_notify_within_two_seconds(pool: PgPool) {
     relay.abort();
     assert_eq!(messages, 1);
 }
+
+struct Counting;
+
+impl common::consumer::EventHandler for Counting {
+    async fn handle(
+        &self,
+        tx: &mut sqlx::PgConnection,
+        envelope: &common::consumer::Envelope,
+    ) -> Result<(), common::outbox::BoxError> {
+        sqlx::query("INSERT INTO outbox_events (id, subject, payload) VALUES ($1, 'effet', '{}')")
+            .bind(envelope.id)
+            .execute(tx)
+            .await?;
+        Ok(())
+    }
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn event_delivered_twice_has_one_effect_and_one_processed_row(pool: PgPool) {
+    let js = jetstream().await;
+    let prefix = format!("t{}", Uuid::now_v7().simple());
+    let name = prefix.to_uppercase();
+    js.create_stream(StreamConfig {
+        name: name.clone(),
+        subjects: vec![format!("{prefix}.>")],
+        storage: StorageType::Memory,
+        // Pas de dédoublonnage : le même événement part deux fois.
+        duplicate_window: Duration::from_millis(100),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let id = Uuid::now_v7();
+    let envelope = json!({
+        "id": id, "type": format!("{prefix}.thing"), "version": 1,
+        "occurred_at": "2026-12-09T00:00:00.000000Z", "producer": "test", "data": {}
+    });
+    for _ in 0..2 {
+        js.publish(format!("{prefix}.thing"), envelope.to_string().into())
+            .await
+            .unwrap()
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    let consumer = tokio::spawn(common::consumer::run(
+        js.clone(),
+        name.clone(),
+        "identity".to_owned(),
+        vec![format!("{prefix}.thing")],
+        pool.clone(),
+        Counting,
+    ));
+    let mut stream = js.get_stream(name).await.unwrap();
+    assert_eq!(stream.info().await.unwrap().state.messages, 2);
+    // Attend que les deux livraisons soient traitées et accusées.
+    let mut done = false;
+    for _ in 0..100 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if let Ok(mut c) = stream
+            .get_consumer::<async_nats::jetstream::consumer::pull::Config>("identity")
+            .await
+        {
+            let i = c.info().await.unwrap();
+            if i.num_pending == 0 && i.num_ack_pending == 0 && i.delivered.stream_sequence >= 2 {
+                done = true;
+                break;
+            }
+        }
+    }
+    assert!(done, "les deux livraisons n'ont pas été accusées à temps");
+    let cfg = stream
+        .get_consumer::<async_nats::jetstream::consumer::pull::Config>("identity")
+        .await
+        .unwrap()
+        .cached_info()
+        .config
+        .clone();
+    assert_eq!(
+        cfg.ack_policy,
+        async_nats::jetstream::consumer::AckPolicy::Explicit
+    );
+    assert_eq!(cfg.ack_wait, Duration::from_secs(30));
+    assert_eq!(cfg.max_deliver, 10);
+    assert_eq!(cfg.filter_subjects, vec![format!("{prefix}.thing")]);
+    let processed: i64 = sqlx::query_scalar("SELECT count(*) FROM processed_events")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    consumer.abort();
+    assert_eq!(processed, 1);
+    let effects: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM outbox_events WHERE subject = 'effet'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(effects, 1);
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM processed_events")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 1);
+}

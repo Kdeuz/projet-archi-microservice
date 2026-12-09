@@ -38,19 +38,7 @@ pub struct TokenVerifier {
 impl TokenVerifier {
     /// `list` : `kid=<clé publique Ed25519 brute de 32 octets, base64>`, séparés par des virgules.
     pub fn from_env_value(list: &str) -> Result<Self, String> {
-        let mut keys = HashMap::new();
-        for entry in list.split(',').map(str::trim).filter(|e| !e.is_empty()) {
-            let (kid, key) = entry
-                .split_once('=')
-                .ok_or("entrée de IDENTITY_JWT_PUBLIC_KEYS sans '='")?;
-            let raw = STANDARD
-                .decode(key.trim())
-                .map_err(|_| "clé publique non base64")?;
-            if raw.len() != 32 {
-                return Err("clé publique Ed25519 : 32 octets attendus".into());
-            }
-            keys.insert(kid.trim().to_owned(), DecodingKey::from_ed_der(&raw));
-        }
+        let keys = parse_keys(list)?;
         if keys.is_empty() {
             return Err("IDENTITY_JWT_PUBLIC_KEYS est vide".into());
         }
@@ -80,6 +68,24 @@ impl TokenVerifier {
             .map(|d| d.claims)
             .map_err(|_| unauth())
     }
+}
+
+/// Parse `kid=<clé publique brute en base64>,...` ; partagé avec les billets de média.
+pub(crate) fn parse_keys(list: &str) -> Result<HashMap<String, DecodingKey>, String> {
+    let mut keys = HashMap::new();
+    for entry in list.split(',').map(str::trim).filter(|e| !e.is_empty()) {
+        let (kid, key) = entry
+            .split_once('=')
+            .ok_or("entrée de la liste de clés sans '='")?;
+        let raw = STANDARD
+            .decode(key.trim())
+            .map_err(|_| "clé publique non base64")?;
+        if raw.len() != 32 {
+            return Err("clé publique Ed25519 : 32 octets attendus".into());
+        }
+        keys.insert(kid.trim().to_owned(), DecodingKey::from_ed_der(&raw));
+    }
+    Ok(keys)
 }
 
 /// Utilisateur authentifié par le cookie `access_token`.

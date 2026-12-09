@@ -44,6 +44,9 @@ pub struct Config {
     pub change_password_link_ttl: Duration,
     pub change_email_link_ttl: Duration,
     pub unverified_purge_after: Duration,
+    pub avatar_max_bytes: u64,
+    pub avatar_types: Vec<String>,
+    pub media_upload_ticket_ttl: Duration,
 
     pub login_per_identifier: (u32, Duration),
     pub login_per_ip: (u32, Duration),
@@ -119,6 +122,15 @@ impl Config {
             change_password_link_ttl: secs("CHANGE_PASSWORD_LINK_TTL_SECONDS", 3600)?,
             change_email_link_ttl: secs("CHANGE_EMAIL_LINK_TTL_SECONDS", 3600)?,
             unverified_purge_after: secs("UNVERIFIED_ACCOUNT_PURGE_AFTER_SECONDS", 7 * 24 * 3600)?,
+            avatar_max_bytes: num(&get, "AVATAR_MAX_BYTES", 2_097_152)?,
+            avatar_types: get("AVATAR_TYPES")
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| "image/jpeg,image/png".into())
+                .split(',')
+                .map(|t| t.trim().to_owned())
+                .filter(|t| !t.is_empty())
+                .collect(),
+            media_upload_ticket_ttl: secs("MEDIA_UPLOAD_TICKET_TTL_SECONDS", 5 * 60)?,
             login_per_identifier: (
                 num(&get, "RATE_LOGIN_PER_IDENTIFIER_COUNT", 5)?,
                 secs("RATE_LOGIN_PER_IDENTIFIER_WINDOW_SECONDS", 15 * 60)?,

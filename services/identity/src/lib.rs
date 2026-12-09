@@ -1,6 +1,7 @@
 //! Service `identity` : comptes, sessions, profil.
 
 pub mod config;
+pub mod events;
 pub mod limits;
 pub mod links;
 pub mod mail;
