@@ -130,5 +130,5 @@ Verify: sur la pile `compose`, avec `curl` et deux `websocat` : A demande B, B a
 ## Notes
 
 - Decision: 2026-12-09 — Les livrables backend de E01 (présence de `gateway`, `identity.profile.updated` à l'activation, préfixe `rpc.` de ADR-0006) sont faits au commit 494705f ; `after` pointe la dernière story de cette voie (1.13).
-- Assumption: `core` ne connaît un utilisateur que par `identity.profile.updated`. Le flux `IDENTITY` garde 7 jours. Un compte activé plus de 7 jours avant le premier démarrage de `core`, sans changement de profil depuis, reste inconnu (`404` à la demande). Aucun rattrapage dans cette story.
+- Decision: 2026-12-09 — `core` ne connaît un utilisateur que par `identity.profile.updated`. Le flux `IDENTITY` garde 7 jours. Un compte activé plus de 7 jours avant le premier démarrage de `core`, sans changement de profil depuis, reste inconnu (`404` à la demande). Aucun rattrapage : cas accepté par le porteur du produit.
 - Risque haut : un blocage révélé ou une présence livrée hors amitié touche la vie privée. Contrôle en plus des critères : relire chaque `delivery.<user_id>` publiée par une route d'amitié ou de blocage, et vérifier qu'aucune ne part vers l'utilisateur bloqué hors `friendship.updated` `removed`.
