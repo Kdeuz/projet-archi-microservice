@@ -1,5 +1,5 @@
 //! Consommateur JetStream éphémère sur `IDENTITY` (AD-19) : livraison `new`, sans accusé, effets
-//! idempotents. `identity.session.check` couvre les redémarrages.
+//! idempotents. `rpc.identity.session.check` couvre les redémarrages.
 
 use std::{
     sync::Arc,

@@ -1,10 +1,11 @@
-//! WebSocket `/ws` : ouverture (Origin, jeton, `identity.session.check`), trames, fermeture.
+//! WebSocket `/ws` : ouverture (Origin, jeton, `rpc.identity.session.check`), trames, fermeture.
 //!
-//! Rien n'est publié entre l'acceptation et la réponse positive de `identity.session.check` :
+//! Rien n'est publié entre l'acceptation et la réponse positive de `rpc.identity.session.check` :
 //! la connexion reste *en attente* dans le registre (connue des révocations seulement).
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use async_nats::Request;
 use axum::{
     extract::{
         State, WebSocketUpgrade,
@@ -17,7 +18,6 @@ use common::{
     Claims, Problem,
     auth::{ACCESS_COOKIE, cookie_value},
 };
-use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -28,7 +28,7 @@ use crate::{
     state::AppState,
 };
 
-pub const CHECK_SUBJECT: &str = "identity.session.check";
+pub const CHECK_SUBJECT: &str = "rpc.identity.session.check";
 pub const CHECK_TIMEOUT: Duration = Duration::from_millis(500);
 const MAX_MESSAGE_SIZE: usize = 4 * 1024;
 
@@ -81,30 +81,19 @@ fn unix_now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// Demande à `identity` si la session vit. `Err(())` : délai ou erreur NATS.
-///
-/// Pas de `client.request` : le flux `IDENTITY` couvre `identity.>` (contrat), donc JetStream
-/// répond aussi à cette requête, par un accusé de stockage `{"stream":…,"seq":…}`. On lit
-/// l'inbox jusqu'à une réponse qui a la forme de celle d'`identity`, dans le délai de 500 ms.
+/// Demande à `identity` si la session vit. `Err(())` : délai, aucun répondeur, erreur NATS ou
+/// réponse illisible. Sujet hors des flux : aucun accusé JetStream, la première réponse est
+/// celle d'`identity`.
 async fn check_session(state: &AppState, sid: Uuid) -> Result<CheckReply, ()> {
-    let payload = json!({ "session_id": sid }).to_string();
-    let inbox = state.nats.new_inbox();
-    let mut replies = state.nats.subscribe(inbox.clone()).await.map_err(|_| ())?;
-    state
+    let request = Request::new()
+        .payload(json!({ "session_id": sid }).to_string().into())
+        .timeout(Some(CHECK_TIMEOUT));
+    let reply = state
         .nats
-        .publish_with_reply(CHECK_SUBJECT, inbox, payload.into())
+        .send_request(CHECK_SUBJECT, request)
         .await
         .map_err(|_| ())?;
-    tokio::time::timeout(CHECK_TIMEOUT, async {
-        while let Some(message) = replies.next().await {
-            if let Ok(reply) = serde_json::from_slice::<CheckReply>(&message.payload) {
-                return Ok(reply);
-            }
-        }
-        Err(())
-    })
-    .await
-    .map_err(|_| ())?
+    serde_json::from_slice(&reply.payload).map_err(|_| ())
 }
 
 async fn connection(state: AppState, mut socket: WebSocket, claims: Claims) {

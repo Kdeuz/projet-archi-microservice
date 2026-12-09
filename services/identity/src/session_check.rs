@@ -1,4 +1,4 @@
-//! Répondeur NATS core `identity.session.check` (`contract.yaml`, `nats_core`, AD-26).
+//! Répondeur NATS core `rpc.identity.session.check` (`contract.yaml`, `nats_core`, AD-26).
 //!
 //! `gateway` l'interroge à chaque ouverture de WebSocket : la session existe-t-elle encore, et
 //! quel est l'état choisi ? Erreur de base : aucune réponse, `gateway` ferme en `1013`.
@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
-pub const SUBJECT: &str = "identity.session.check";
+pub const SUBJECT: &str = "rpc.identity.session.check";
 
 #[derive(Deserialize)]
 struct Request {
@@ -39,7 +39,7 @@ pub async fn run_responder(client: Client, pool: PgPool) {
     let mut subscription = match client.queue_subscribe(SUBJECT, "identity".into()).await {
         Ok(s) => s,
         Err(error) => {
-            tracing::error!(%error, "abonnement à identity.session.check impossible");
+            tracing::error!(%error, "abonnement à rpc.identity.session.check impossible");
             return;
         }
     };
@@ -54,14 +54,14 @@ pub async fn run_responder(client: Client, pool: PgPool) {
                 Ok(request) => match check(&pool, request.session_id).await {
                     Ok(body) => body,
                     Err(error) => {
-                        tracing::warn!(%error, "identity.session.check : erreur de base");
+                        tracing::warn!(%error, "rpc.identity.session.check : erreur de base");
                         return;
                     }
                 },
                 Err(_) => json!({ "active": false, "chosen_presence": "offline" }),
             };
             if let Err(error) = client.publish(reply, body.to_string().into()).await {
-                tracing::warn!(%error, "identity.session.check : réponse non publiée");
+                tracing::warn!(%error, "rpc.identity.session.check : réponse non publiée");
             }
         });
     }
