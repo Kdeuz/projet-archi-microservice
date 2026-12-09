@@ -133,7 +133,7 @@ type = "story"
 title = "Backend : présence"
 description = "Un utilisateur choisit son état et `gateway` calcule son état effectif, le livre à ses propres connexions et ne le livre à personne d'autre. La story crée `gateway` et son WebSocket, la requête `identity.session.check` et la fermeture des WebSocket d'une session révoquée."
 verify = "`cargo test -p gateway` est vert : `presence.self` suit l'état choisi, passe `away` après la durée d'inactivité, revient à l'état choisi sur `activity` ; `offline` choisi publie `offline` ; un second compte sans lien ne reçoit aucune trame de présence ; une session révoquée ferme en `4003` ; `identity.session.check` sans réponse ferme en `1013` sans publier de présence ; jeton expiré, de clé inconnue ou d'audience fausse refusé."
-covers = ["E01-REQ-18", "E01-REQ-28", "E01-REQ-29", "E01-REQ-30", "E01-REQ-31", "E01-REQ-32", "E01-REQ-45"]
+covers = ["E01-REQ-13", "E01-REQ-18", "E01-REQ-28", "E01-REQ-29", "E01-REQ-30", "E01-REQ-31", "E01-REQ-32", "E01-REQ-45"]
 context = [
   "docs/initiative-messagerie/tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/contract.yaml",
   "docs/initiative-messagerie/tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/arch-epic-comptes-et-profils.md",
