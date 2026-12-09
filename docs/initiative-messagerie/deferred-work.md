@@ -7,3 +7,6 @@
 - source_plan: `docs/initiative-messagerie/tickets/epic-comptes-et-profils/tickets/story-backend-pseudo-et-avatar-plan.md`
   summary: L'arch-epic E01 place l'usage unique du billet `upload` sur l'index `files.ticket_id`, alors que `identity.file.released` efface cette ligne ; le code ajoute la table `used_tickets`, que le document doit décrire.
   evidence: `arch-epic-comptes-et-profils.md:204` contre `services/media/migrations/0003_used_tickets.sql`.
+- source_plan: `docs/initiative-messagerie/tickets/epic-comptes-et-profils/tickets/story-backend-presence-plan.md`
+  summary: Le flux JetStream `IDENTITY` (`identity.>`) capte la requête NATS core `identity.session.check` ; à trancher par ADR ou RFC (sujet hors `identity.>`, ou sujets du flux restreints).
+  evidence: Chaque ouverture de WebSocket stocke la requête 7 jours dans `IDENTITY` et reçoit un PubAck JetStream ; `gateway` filtre les réponses par leur forme (`services/gateway/src/ws.rs`, `check_session`) et « no responders » n'arrive jamais. Medium.

@@ -1,5 +1,4 @@
-# Pile de base : `web` (Caddy), `postgres`, `nats`, `mailpit`, `identity`, `media`.
-# Le service `gateway` arrive avec la story 7 ; sa route Caddy existe déjà.
+# Pile de base : `web` (Caddy), `postgres`, `nats`, `mailpit`, `identity`, `media`, `gateway`.
 name: messagerie
 
 services:
@@ -118,6 +117,29 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "/usr/local/bin/media", "--healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 256m
+    cpus: 1
+    restart: unless-stopped
+
+  gateway:
+    build:
+      context: .
+      dockerfile: services/gateway/Dockerfile
+    environment:
+      BIND_ADDR: 0.0.0.0:8080
+      NATS_URL: nats://nats:4222
+      IDENTITY_JWT_PUBLIC_KEYS: ${IDENTITY_JWT_PUBLIC_KEYS:?générer une clé, voir .env.example}
+      WEB_ORIGIN: ${PUBLIC_BASE_URL:-http://localhost:8080}
+      IDLE_AFTER_SECONDS: ${IDLE_AFTER_SECONDS:-300}
+      RUST_LOG: ${RUST_LOG:-info}
+    depends_on:
+      nats:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/gateway", "--healthcheck"]
       interval: 5s
       timeout: 3s
       retries: 10

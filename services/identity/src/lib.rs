@@ -8,6 +8,7 @@ pub mod mail;
 pub mod purge;
 pub mod routes;
 pub mod security;
+pub mod session_check;
 pub mod state;
 pub mod validation;
 

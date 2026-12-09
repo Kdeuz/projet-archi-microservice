@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use identity::{MIGRATOR, config::Config, events, mail, purge, router, state::AppState};
+use identity::{
+    MIGRATOR, config::Config, events, mail, purge, router, session_check, state::AppState,
+};
 use sqlx::postgres::PgPoolOptions;
 
 #[tokio::main]
@@ -29,12 +31,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // Échec de connexion : arrêt sur erreur (le flux et le relais sont requis).
     let nats = async_nats::connect(&config.nats_url).await?;
-    let jetstream = async_nats::jetstream::new(nats);
+    let jetstream = async_nats::jetstream::new(nats.clone());
     common::outbox::ensure_stream(&jetstream, "IDENTITY", &["identity.>"])
         .await
         .map_err(|e| e.to_string())?;
 
     let state = AppState::new(pool.clone(), config.clone()).await?;
+    tokio::spawn(session_check::run_responder(nats, pool.clone()));
     let mailer = mail::build_mailer(&config)?;
     let config = Arc::new(config);
     tokio::spawn(mail::run_worker(pool.clone(), mailer, config.clone()));

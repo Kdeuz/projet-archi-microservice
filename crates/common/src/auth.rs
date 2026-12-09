@@ -49,6 +49,16 @@ impl TokenVerifier {
 
     /// Vérifie signature (par `kid`), `iss`, `aud` et `exp`, sans marge.
     pub fn verify(&self, token: &str) -> Result<Claims, Problem> {
+        self.verify_with(token, true)
+    }
+
+    /// Mêmes contrôles que `verify`, sauf `exp` : l'appelant compare `exp` à l'heure. Sert à
+    /// distinguer un jeton expiré (`4001`) d'un jeton invalide (`401`) à l'ouverture d'un WebSocket.
+    pub fn verify_ignoring_expiry(&self, token: &str) -> Result<Claims, Problem> {
+        self.verify_with(token, false)
+    }
+
+    fn verify_with(&self, token: &str, check_exp: bool) -> Result<Claims, Problem> {
         let unauth = || Problem::new(ProblemCode::Unauthenticated);
         let header = decode_header(token).map_err(|_| unauth())?;
         if header.alg != Algorithm::EdDSA {
@@ -61,6 +71,7 @@ impl TokenVerifier {
             .ok_or_else(unauth)?;
         let mut validation = Validation::new(Algorithm::EdDSA);
         validation.leeway = 0;
+        validation.validate_exp = check_exp;
         validation.set_audience(&[AUDIENCE]);
         validation.set_issuer(&[ISSUER]);
         validation.set_required_spec_claims(&["exp", "aud", "iss", "sub"]);
@@ -194,6 +205,25 @@ mod tests {
         let t = token(&enc, KID, &claims(AUDIENCE, -1));
         let err = verifier(&public).verify(&t).unwrap_err();
         assert_eq!(err.code(), ProblemCode::Unauthenticated);
+    }
+
+    #[test]
+    fn ignoring_expiry_accepts_an_expired_token_but_nothing_else() {
+        let (enc, public) = signing(7);
+        let v = verifier(&public);
+        let expired = claims(AUDIENCE, -60);
+        let got = v
+            .verify_ignoring_expiry(&token(&enc, KID, &expired))
+            .unwrap();
+        assert_eq!(got.exp, expired.exp);
+        assert!(
+            v.verify_ignoring_expiry(&token(&enc, "autre", &expired))
+                .is_err()
+        );
+        assert!(
+            v.verify_ignoring_expiry(&token(&enc, KID, &claims("media", -60)))
+                .is_err()
+        );
     }
 
     #[test]

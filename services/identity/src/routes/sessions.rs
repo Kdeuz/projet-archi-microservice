@@ -215,11 +215,23 @@ pub async fn refresh(
 
 /// `DELETE /sessions/current` : cette session seule.
 pub async fn logout(State(state): State<AppState>, auth: AuthUser) -> Result<Response, Problem> {
-    sqlx::query("DELETE FROM sessions WHERE id = $1 AND user_id = $2")
+    let mut tx = state.pool.begin().await.map_err(Problem::internal)?;
+    let deleted = sqlx::query("DELETE FROM sessions WHERE id = $1 AND user_id = $2 RETURNING id")
         .bind(auth.session_id)
         .bind(auth.user_id)
-        .execute(&state.pool)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(Problem::internal)?;
+    // Session déjà supprimée : rien à révoquer, donc aucun événement.
+    if deleted.is_some() {
+        common::outbox::write(
+            &mut tx,
+            "identity.session.revoked",
+            json!({ "user_id": auth.user_id, "session_ids": [auth.session_id] }),
+        )
+        .await
+        .map_err(Problem::internal)?;
+    }
+    tx.commit().await.map_err(Problem::internal)?;
     Ok((StatusCode::NO_CONTENT, cleared_cookies(&state)).into_response())
 }

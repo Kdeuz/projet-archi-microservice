@@ -1,7 +1,7 @@
 use axum::{
     Router,
     http::HeaderMap,
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
 };
 use common::{Problem, ProblemCode};
 
@@ -29,6 +29,7 @@ pub fn router(state: AppState) -> Router {
         .route("/me/email-changes", post(emails::request_change))
         .route("/email-changes/confirm", post(emails::confirm_change))
         .route("/me", get(me::get_me).patch(me::patch_me))
+        .route("/me/presence", put(me::put_presence))
         .route(
             "/me/avatar-upload-tickets",
             post(avatar::create_upload_ticket),

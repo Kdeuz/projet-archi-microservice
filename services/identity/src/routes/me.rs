@@ -1,4 +1,4 @@
-use axum::{Json, extract::State};
+use axum::{Json, extract::State, http::StatusCode};
 use common::{ApiJson, AuthUser, Problem, ProblemCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -10,6 +10,32 @@ use crate::{state::AppState, validation};
 #[derive(Deserialize)]
 pub struct PatchBody {
     username: String,
+}
+
+/// États choisis (`contract.yaml`, `enums.presence_status`).
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum PresenceStatus {
+    Online,
+    Away,
+    Dnd,
+    Offline,
+}
+
+impl PresenceStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Online => "online",
+            Self::Away => "away",
+            Self::Dnd => "dnd",
+            Self::Offline => "offline",
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct PresenceBody {
+    status: PresenceStatus,
 }
 
 /// Profil d'un compte actif, corps de `GET /me` ; `401` si le compte n'est pas actif.
@@ -76,4 +102,33 @@ pub async fn patch_me(
     .map_err(Problem::internal)?;
     tx.commit().await.map_err(Problem::internal)?;
     read_profile(&state.pool, auth.user_id).await.map(Json)
+}
+
+/// `PUT /me/presence` : enregistre l'état choisi ; écrit `identity.presence.chosen` dans la même
+/// transaction. Un état hors enum est refusé par `ApiJson` en `422 validation_failed`.
+pub async fn put_presence(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    ApiJson(body): ApiJson<PresenceBody>,
+) -> Result<StatusCode, Problem> {
+    let mut tx = state.pool.begin().await.map_err(Problem::internal)?;
+    let updated =
+        sqlx::query("UPDATE users SET chosen_presence = $2 WHERE id = $1 AND status = 'active'")
+            .bind(auth.user_id)
+            .bind(body.status.as_str())
+            .execute(&mut *tx)
+            .await
+            .map_err(Problem::internal)?;
+    if updated.rows_affected() == 0 {
+        return Err(Problem::new(ProblemCode::Unauthenticated));
+    }
+    common::outbox::write(
+        &mut tx,
+        "identity.presence.chosen",
+        json!({ "user_id": auth.user_id, "status": body.status.as_str() }),
+    )
+    .await
+    .map_err(Problem::internal)?;
+    tx.commit().await.map_err(Problem::internal)?;
+    Ok(StatusCode::NO_CONTENT)
 }

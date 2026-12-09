@@ -217,6 +217,18 @@ impl Api {
         .await
     }
 
+    /// PUT JSON avec les cookies d'une session.
+    async fn put_json_cookie(&self, path: &str, body: Value, cookie: &str) -> Reply {
+        self.send(
+            Request::put(path)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, cookie)
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+    }
+
     /// Jeton en clair du dernier e-mail d'un gabarit vers une adresse.
     async fn link_token(&self, to: &str, template: &str) -> String {
         sqlx::query_scalar::<_, Value>(
@@ -1685,6 +1697,144 @@ async fn replayed_file_stored_has_one_effect_and_one_processed_row(pool: PgPool)
             .iter()
             .filter(|p| !p["avatar_file_id"].is_null())
             .count(),
+        1
+    );
+}
+
+// ---------------------------------------------------------------- présence
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn put_presence_stores_the_state_and_writes_the_event(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let (cookies, _) = api.active_session("pat@example.org", "pat").await;
+    let r = api
+        .put_json_cookie("/me/presence", json!({ "status": "dnd" }), &cookies)
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        api.get("/me", Some(&cookies)).await.json()["chosen_presence"],
+        "dnd"
+    );
+    let payload: Value = sqlx::query_scalar(
+        "SELECT payload FROM outbox_events WHERE subject = 'identity.presence.chosen'",
+    )
+    .fetch_one(&api.pool)
+    .await
+    .unwrap();
+    assert_eq!(payload["status"], "dnd");
+    assert!(payload["user_id"].is_string());
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn put_presence_rejects_an_unknown_state_and_a_missing_token(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let (cookies, _) = api.active_session("pat@example.org", "pat").await;
+    let r = api
+        .put_json_cookie("/me/presence", json!({ "status": "busy" }), &cookies)
+        .await;
+    assert_eq!(
+        (r.status, r.code().as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, "validation_failed")
+    );
+    assert_eq!(
+        api.count("SELECT count(*) FROM outbox_events WHERE subject = 'identity.presence.chosen'")
+            .await,
+        0
+    );
+    let r = api
+        .send(
+            Request::put("/me/presence")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "status": "dnd" }).to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(
+        (r.status, r.code().as_str()),
+        (StatusCode::UNAUTHORIZED, "unauthenticated")
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn session_check_answers_for_live_deleted_expired_and_unverified_sessions(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let (cookies, _) = api.active_session("pat@example.org", "pat").await;
+    api.put_json_cookie("/me/presence", json!({ "status": "away" }), &cookies)
+        .await;
+    let sid: Uuid = sqlx::query_scalar("SELECT id FROM sessions")
+        .fetch_one(&api.pool)
+        .await
+        .unwrap();
+    let live = identity::session_check::check(&api.pool, sid)
+        .await
+        .unwrap();
+    assert_eq!(live, json!({ "active": true, "chosen_presence": "away" }));
+
+    // Session expirée.
+    sqlx::query("UPDATE sessions SET expires_at = now() - interval '1 second'")
+        .execute(&api.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        identity::session_check::check(&api.pool, sid)
+            .await
+            .unwrap()["active"],
+        false
+    );
+    // Compte non actif.
+    sqlx::query("UPDATE sessions SET expires_at = now() + interval '1 day'")
+        .execute(&api.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE users SET status = 'unverified'")
+        .execute(&api.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        identity::session_check::check(&api.pool, sid)
+            .await
+            .unwrap()["active"],
+        false
+    );
+    // Session supprimée.
+    sqlx::query("DELETE FROM sessions")
+        .execute(&api.pool)
+        .await
+        .unwrap();
+    let gone = identity::session_check::check(&api.pool, sid)
+        .await
+        .unwrap();
+    assert_eq!(gone["active"], false);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn logout_writes_one_revocation_with_the_session_and_none_when_already_gone(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let (cookies, _) = api.active_session("pat@example.org", "pat").await;
+    let sid: Uuid = sqlx::query_scalar("SELECT id FROM sessions")
+        .fetch_one(&api.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        api.delete("/sessions/current", &cookies).await.status,
+        StatusCode::NO_CONTENT
+    );
+    let payload: Value = sqlx::query_scalar(
+        "SELECT payload FROM outbox_events WHERE subject = 'identity.session.revoked'",
+    )
+    .fetch_one(&api.pool)
+    .await
+    .unwrap();
+    assert_eq!(payload["session_ids"], json!([sid]));
+
+    // Session déjà supprimée : 204, aucune nouvelle ligne.
+    assert_eq!(
+        api.delete("/sessions/current", &cookies).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        api.count("SELECT count(*) FROM outbox_events WHERE subject = 'identity.session.revoked'")
+            .await,
         1
     );
 }
