@@ -42,12 +42,24 @@ struct PartsReady {
 }
 
 #[derive(Deserialize)]
+struct UserDeleted {
+    user_id: Uuid,
+}
+
+#[derive(Deserialize)]
 struct FileReleased {
     file_id: Uuid,
 }
 
 impl EventHandler for Handler {
-    async fn handle(&self, tx: &mut PgConnection, envelope: &Envelope) -> Result<(), BoxError> {
+    /// Fichiers à effacer du volume après le commit.
+    type Done = Vec<Uuid>;
+
+    async fn handle(
+        &self,
+        tx: &mut PgConnection,
+        envelope: &Envelope,
+    ) -> Result<Vec<Uuid>, BoxError> {
         match envelope.kind.as_str() {
             "identity.file.released" => {
                 let released: FileReleased = serde_json::from_value(envelope.data.clone())?;
@@ -55,28 +67,37 @@ impl EventHandler for Handler {
                     .bind(released.file_id)
                     .fetch_optional(&mut *tx)
                     .await?;
-                Ok(())
+                Ok(vec![released.file_id])
             }
-            "identity.export.requested" => self.export_requested(tx, envelope).await,
-            "identity.export.parts_ready" => self.parts_ready(tx, envelope).await,
-            // `identity.user.deleted` (story 1.10) : sans effet ici.
-            _ => Ok(()),
+            "identity.user.deleted" => {
+                let deleted: UserDeleted = serde_json::from_value(envelope.data.clone())?;
+                let ids = sqlx::query_scalar("DELETE FROM files WHERE owner_id = $1 RETURNING id")
+                    .bind(deleted.user_id)
+                    .fetch_all(&mut *tx)
+                    .await?;
+                Ok(ids)
+            }
+            "identity.export.requested" => {
+                self.export_requested(tx, envelope).await?;
+                Ok(Vec::new())
+            }
+            "identity.export.parts_ready" => {
+                self.parts_ready(tx, envelope).await?;
+                Ok(Vec::new())
+            }
+            _ => Ok(Vec::new()),
         }
     }
 
-    /// Efface le fichier du volume après le commit ; fichier déjà absent : aucun échec.
-    async fn after_commit(&self, envelope: &Envelope) {
-        if envelope.kind != "identity.file.released" {
-            return;
-        }
-        let Ok(released) = serde_json::from_value::<FileReleased>(envelope.data.clone()) else {
-            return;
-        };
-        if let Err(error) =
-            tokio::fs::remove_file(self.files_dir.join(released.file_id.to_string())).await
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::error!(%error, file_id = %released.file_id, "effacement du fichier");
+    /// Efface les fichiers du volume après le commit ; fichier déjà absent : aucun échec.
+    async fn after_commit(&self, _envelope: &Envelope, file_ids: Vec<Uuid>) {
+        for file_id in file_ids {
+            if let Err(error) =
+                tokio::fs::remove_file(self.files_dir.join(file_id.to_string())).await
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::error!(%error, %file_id, "effacement du fichier");
+            }
         }
     }
 }

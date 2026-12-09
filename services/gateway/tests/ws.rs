@@ -480,6 +480,26 @@ async fn revocation_closes_only_the_revoked_session() {
 }
 
 #[tokio::test]
+async fn user_deleted_closes_every_socket_of_the_account_only() {
+    let h = Harness::start(300).await;
+    let (user, sid1) = h.session(Status::Online);
+    let sid2 = Uuid::now_v7();
+    h.answer(sid2, true, Status::Online, Duration::ZERO);
+    let (other, sid3) = h.session(Status::Online);
+    let mut a1 = h.connect(user, sid1).await;
+    let mut a2 = h.connect(user, sid2).await;
+    let mut b = h.connect(other, sid3).await;
+    expect_self(&mut a1, "online", "online").await;
+    expect_self(&mut a2, "online", "online").await;
+    expect_self(&mut b, "online", "online").await;
+    h.publish_event("identity.user.deleted", json!({ "user_id": user }))
+        .await;
+    assert_eq!(close_code(&mut a1).await, 4003);
+    assert_eq!(close_code(&mut a2).await, 4003);
+    expect_silence(&mut b).await;
+}
+
+#[tokio::test]
 async fn revocation_during_the_check_closes_4003_without_presence() {
     let h = Harness::start(300).await;
     let (user, sid) = (Uuid::now_v7(), Uuid::now_v7());

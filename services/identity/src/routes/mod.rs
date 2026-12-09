@@ -29,7 +29,10 @@ pub fn router(state: AppState) -> Router {
         .route("/passwords", post(passwords::set_password))
         .route("/me/email-changes", post(emails::request_change))
         .route("/email-changes/confirm", post(emails::confirm_change))
-        .route("/me", get(me::get_me).patch(me::patch_me))
+        .route(
+            "/me",
+            get(me::get_me).patch(me::patch_me).delete(me::delete_me),
+        )
         .route("/me/presence", put(me::put_presence))
         .route(
             "/me/avatar-upload-tickets",

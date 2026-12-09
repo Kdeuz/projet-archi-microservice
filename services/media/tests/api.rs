@@ -697,3 +697,71 @@ async fn read_ticket_is_refused_on_upload(pool: PgPool) {
     assert_eq!(r.status, StatusCode::FORBIDDEN);
     assert_eq!(r.json()["code"], "ticket_invalid");
 }
+
+fn user_deleted(user_id: Uuid) -> Envelope {
+    Envelope {
+        id: Uuid::now_v7(),
+        kind: "identity.user.deleted".into(),
+        version: 1,
+        occurred_at: "2026-12-09T00:00:00.000000Z".into(),
+        producer: "identity".into(),
+        data: json!({ "user_id": user_id }),
+    }
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn user_deleted_erases_the_owner_files_only_and_is_acked_once(pool: PgPool) {
+    // E01-REQ-42, rejeu, fichiers d'autrui
+    let m = Media::new(pool).await;
+    let (owner, other) = (Uuid::now_v7(), Uuid::now_v7());
+    let avatar = m.upload(&m.ticket(owner, 2_097_152), png(50)).await;
+    assert_eq!(avatar.status, StatusCode::CREATED);
+    let avatar_id: Uuid = avatar.json()["file_id"].as_str().unwrap().parse().unwrap();
+    let kept = m.upload(&m.ticket(other, 2_097_152), png(60)).await;
+    let kept_id: Uuid = kept.json()["file_id"].as_str().unwrap().parse().unwrap();
+    // ZIP d'export du propriétaire.
+    let zip_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO files (id, owner_id, purpose, content_type, size_bytes, export_id) \
+         VALUES ($1, $2, 'export', 'application/zip', 3, $3)",
+    )
+    .bind(zip_id)
+    .bind(owner)
+    .bind(Uuid::now_v7())
+    .execute(&m.pool)
+    .await
+    .unwrap();
+    std::fs::write(m.dir.join(zip_id.to_string()), b"zip").unwrap();
+    assert_eq!(m.files_on_disk(), 3);
+
+    let handler = m.handler();
+    let envelope = user_deleted(owner);
+    assert!(
+        consumer::process(&m.pool, &handler, &envelope)
+            .await
+            .unwrap()
+    );
+    assert_eq!(m.count("SELECT count(*) FROM files").await, 1);
+    let left: Uuid = sqlx::query_scalar("SELECT id FROM files")
+        .fetch_one(&m.pool)
+        .await
+        .unwrap();
+    assert_eq!(left, kept_id);
+    assert_eq!(m.files_on_disk(), 1);
+    assert!(m.dir.join(kept_id.to_string()).exists());
+    assert!(!m.dir.join(avatar_id.to_string()).exists());
+    assert!(!m.dir.join(zip_id.to_string()).exists());
+
+    // Rejeu du même événement, puis nouvel événement sans fichier : aucun échec.
+    assert!(
+        !consumer::process(&m.pool, &handler, &envelope)
+            .await
+            .unwrap()
+    );
+    assert!(
+        consumer::process(&m.pool, &handler, &user_deleted(owner))
+            .await
+            .unwrap()
+    );
+    assert_eq!(m.files_on_disk(), 1);
+}

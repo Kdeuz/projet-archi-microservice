@@ -155,6 +155,19 @@ impl Api {
         .await
     }
 
+    /// DELETE JSON avec les cookies d'une session et une adresse IP.
+    async fn delete_json(&self, path: &str, body: Value, cookie: &str, ip: &str) -> Reply {
+        self.send(
+            Request::delete(path)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, cookie)
+                .header("x-forwarded-for", ip)
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+    }
+
     async fn register(&self, email: &str, username: &str, password: &str) -> Reply {
         self.post(
             "/accounts",
@@ -2324,4 +2337,236 @@ async fn worker_expires_a_ready_export_after_seven_days(pool: PgPool) {
         (r.status, r.code().as_str()),
         (StatusCode::GONE, "export_unavailable")
     );
+}
+
+// ---------------------------------------------------------------- suppression du compte
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn delete_me_with_a_wrong_password_changes_nothing_and_is_limited(pool: PgPool) {
+    // E01-REQ-39, limite
+    let api = Api::new(pool).await;
+    let (cookie, _) = api.active_session("a@b.fr", "alice").await;
+    for i in 0..5 {
+        let r = api
+            .delete_json("/me", json!({ "password": "faux" }), &cookie, "10.0.0.1")
+            .await;
+        assert_eq!(
+            (r.status, r.code().as_str()),
+            (StatusCode::FORBIDDEN, "password_incorrect"),
+            "{i}"
+        );
+    }
+    let r = api
+        .delete_json("/me", json!({ "password": "faux" }), &cookie, "10.0.0.1")
+        .await;
+    assert_eq!(
+        (r.status, r.code().as_str()),
+        (StatusCode::TOO_MANY_REQUESTS, "rate_limited")
+    );
+    let row = sqlx::query("SELECT status, email, password_hash FROM users")
+        .fetch_one(&api.pool)
+        .await
+        .unwrap();
+    assert_eq!(row.get::<String, _>("status"), "active");
+    assert!(row.get::<Option<String>, _>("email").is_some());
+    assert!(row.get::<Option<String>, _>("password_hash").is_some());
+    assert_eq!(api.count("SELECT count(*) FROM sessions").await, 1);
+    assert!(api.outbox("identity.user.deleted").await.is_empty());
+    assert_eq!(api.get("/me", Some(&cookie)).await.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn delete_me_needs_a_token_and_a_valid_body(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let (cookie, _) = api.active_session("a@b.fr", "alice").await;
+    let r = api
+        .send(
+            Request::delete("/me")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "password": "secret" }).to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(
+        (r.status, r.code().as_str()),
+        (StatusCode::UNAUTHORIZED, "unauthenticated")
+    );
+    let r = api.delete_json("/me", json!({}), &cookie, "10.0.0.1").await;
+    assert_eq!(
+        (r.status, r.code().as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, "validation_failed")
+    );
+    assert_eq!(api.get("/me", Some(&cookie)).await.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn delete_me_tombstones_the_account_and_erases_its_rows(pool: PgPool) {
+    // E01-REQ-40, 41, 42, 43, cookies, jeton restant
+    let api = Api::new(pool).await;
+    let (cookie, _) = api.active_session("a@b.fr", "alice").await;
+    let second = api.second_session("alice", "secret").await;
+    let user = user_id(&api, "alice").await;
+    let (export_id, _) = api.export_for(&cookie).await;
+    let avatar = Uuid::now_v7();
+    sqlx::query("UPDATE users SET avatar_file_id = $2 WHERE id = $1")
+        .bind(user)
+        .bind(avatar)
+        .execute(&api.pool)
+        .await
+        .unwrap();
+    api.post("/password-resets", json!({ "email": "a@b.fr" }), "10.0.0.1")
+        .await;
+    assert!(api.count("SELECT count(*) FROM email_tokens").await > 0);
+    assert!(api.count("SELECT count(*) FROM export_parts").await > 0);
+    sqlx::query("UPDATE outbound_emails SET sent_at = now() WHERE template = 'verify_email'")
+        .execute(&api.pool)
+        .await
+        .unwrap();
+    let sent_before = api
+        .count("SELECT count(*) FROM outbound_emails WHERE sent_at IS NOT NULL")
+        .await;
+    let session_ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM sessions")
+        .fetch_all(&api.pool)
+        .await
+        .unwrap();
+    assert_eq!(session_ids.len(), 2);
+
+    let r = api
+        .delete_json("/me", json!({ "password": "secret" }), &cookie, "10.0.0.1")
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    assert_eq!(r.cookie("access_token").as_deref(), Some(""));
+    assert_eq!(r.cookie("refresh_token").as_deref(), Some(""));
+
+    let row = sqlx::query(
+        "SELECT status, email, username, password_hash, avatar_file_id, deleted_at IS NOT NULL AS tomb          FROM users WHERE id = $1",
+    )
+    .bind(user)
+    .fetch_one(&api.pool)
+    .await
+    .unwrap();
+    assert_eq!(row.get::<String, _>("status"), "deleted");
+    assert!(row.get::<bool, _>("tomb"));
+    assert!(row.get::<Option<String>, _>("email").is_none());
+    assert!(row.get::<Option<String>, _>("username").is_none());
+    assert!(row.get::<Option<String>, _>("password_hash").is_none());
+    assert!(row.get::<Option<Uuid>, _>("avatar_file_id").is_none());
+    for table in ["sessions", "email_tokens", "exports", "export_parts"] {
+        let sql: &'static str = Box::leak(format!("SELECT count(*) FROM {table}").into_boxed_str());
+        assert_eq!(api.count(sql).await, 0, "{table}");
+    }
+    assert_eq!(
+        api.count("SELECT count(*) FROM outbound_emails WHERE sent_at IS NULL")
+            .await,
+        0
+    );
+    assert_eq!(
+        api.count("SELECT count(*) FROM outbound_emails WHERE sent_at IS NOT NULL")
+            .await,
+        sent_before
+    );
+
+    let revoked = api.outbox("identity.session.revoked").await;
+    assert_eq!(revoked.len(), 1);
+    let mut got: Vec<String> = revoked[0]["session_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_owned())
+        .collect();
+    let mut want: Vec<String> = session_ids.iter().map(Uuid::to_string).collect();
+    got.sort();
+    want.sort();
+    assert_eq!(got, want);
+    assert_eq!(
+        api.outbox("identity.user.deleted").await,
+        vec![json!({ "user_id": user })]
+    );
+
+    // Parts du seau effacées après le commit.
+    for part in &api.config.export_parts {
+        assert!(
+            common::export::read_part(&api.store, &common::export::object_name(export_id, part))
+                .await
+                .is_err(),
+            "{part}"
+        );
+    }
+
+    // Jeton restant : 401, aussi pour une deuxième suppression, sans nouvel événement.
+    for c in [&cookie, &second] {
+        let r = api.get("/me", Some(c)).await;
+        assert_eq!(
+            (r.status, r.code().as_str()),
+            (StatusCode::UNAUTHORIZED, "unauthenticated")
+        );
+    }
+    let r = api
+        .delete_json("/me", json!({ "password": "secret" }), &cookie, "10.0.0.1")
+        .await;
+    assert_eq!(
+        (r.status, r.code().as_str()),
+        (StatusCode::UNAUTHORIZED, "unauthenticated")
+    );
+    assert_eq!(api.outbox("identity.user.deleted").await.len(), 1);
+
+    // Pseudo et e-mail libres.
+    let r = api.register("a@b.fr", "alice", "secret").await;
+    assert_eq!(r.status, StatusCode::ACCEPTED);
+    assert_ne!(user_id(&api, "alice").await, user);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn delete_me_erases_the_bucket_objects_of_an_export_in_progress(pool: PgPool) {
+    // Parts effacées
+    let api = Api::new(pool).await;
+    let (cookie, _) = api.active_session("a@b.fr", "alice").await;
+    let (id, _) = api.export_for(&cookie).await;
+    common::export::put_part(&api.store, &format!("{id}/media.files.csv"), b"x")
+        .await
+        .unwrap();
+    assert!(api.part_object(id, "media.files").await.is_some());
+    assert!(api.part_object(id, "identity.account").await.is_some());
+    let r = api
+        .delete_json("/me", json!({ "password": "secret" }), &cookie, "10.0.0.1")
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    assert!(api.part_object(id, "media.files").await.is_none());
+    assert!(api.part_object(id, "identity.account").await.is_none());
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn late_events_after_deletion_release_files_and_erase_orphan_parts(pool: PgPool) {
+    // Avatar tardif, ZIP tardif, part orpheline
+    let api = Api::new(pool).await;
+    let (cookie, _) = api.active_session("a@b.fr", "alice").await;
+    let user = user_id(&api, "alice").await;
+    let (id, _) = api.export_for(&cookie).await;
+    let r = api
+        .delete_json("/me", json!({ "password": "secret" }), &cookie, "10.0.0.1")
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+
+    let avatar = Uuid::now_v7();
+    let zip = Uuid::now_v7();
+    assert!(
+        consumer::process(
+            &api.pool,
+            &api.handler(),
+            &stored_event(avatar, user, "avatar")
+        )
+        .await
+        .unwrap()
+    );
+    api.feed("media.file.stored", stored(zip, user, id)).await;
+    let released: Vec<Value> = api.outbox("identity.file.released").await;
+    assert!(released.contains(&json!({ "file_id": avatar })));
+    assert!(released.contains(&json!({ "file_id": zip })));
+
+    common::export::put_part(&api.store, &format!("{id}/media.files.csv"), b"x")
+        .await
+        .unwrap();
+    api.feed("media.export.part_ready", media_part(id)).await;
+    assert!(api.part_object(id, "media.files").await.is_none());
+    assert_eq!(api.count("SELECT count(*) FROM export_parts").await, 0);
 }

@@ -39,15 +39,22 @@ pub struct Envelope {
 
 /// Effet d'un service sur un événement. Un sujet que le service ne traite pas : `Ok(())`.
 pub trait EventHandler: Send + Sync {
+    /// Ce que `handle` transmet à `after_commit` (par exemple les fichiers à effacer).
+    type Done: Send;
+
     /// Joué dans la transaction qui porte `processed_events`.
     fn handle<'a>(
         &'a self,
         tx: &'a mut PgConnection,
         envelope: &'a Envelope,
-    ) -> impl Future<Output = Result<(), BoxError>> + Send + 'a;
+    ) -> impl Future<Output = Result<Self::Done, BoxError>> + Send + 'a;
 
     /// Joué après le commit, seulement quand l'événement vient d'être traité.
-    fn after_commit<'a>(&'a self, _envelope: &'a Envelope) -> impl Future<Output = ()> + Send + 'a {
+    fn after_commit<'a>(
+        &'a self,
+        _envelope: &'a Envelope,
+        _done: Self::Done,
+    ) -> impl Future<Output = ()> + Send + 'a {
         async {}
     }
 }
@@ -68,9 +75,9 @@ pub async fn process<H: EventHandler>(
     if inserted == 0 {
         return Ok(false);
     }
-    handler.handle(&mut tx, envelope).await?;
+    let done = handler.handle(&mut tx, envelope).await?;
     tx.commit().await?;
-    handler.after_commit(envelope).await;
+    handler.after_commit(envelope, done).await;
     Ok(true)
 }
 

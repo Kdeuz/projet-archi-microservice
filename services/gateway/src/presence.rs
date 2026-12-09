@@ -221,6 +221,18 @@ impl Registry {
         }
     }
 
+    /// `identity.user.deleted` : ferme en `4003` chaque connexion du compte, prête ou en attente.
+    /// `close` retire l'entrée à la dernière connexion fermée.
+    pub fn revoke_user(&self, user_id: Uuid) {
+        let mut users = self.users.lock().unwrap();
+        if let Some(entry) = users.get_mut(&user_id) {
+            for conn in entry.conns.values_mut() {
+                conn.revoked = true;
+                let _ = conn.tx.send(Outbound::Close(4003));
+            }
+        }
+    }
+
     /// Balayage d'inactivité.
     pub fn sweep(&self, now: Instant) {
         let mut users = self.users.lock().unwrap();
@@ -413,6 +425,32 @@ mod tests {
         assert_eq!(rx.try_recv().unwrap(), Outbound::Close(4003));
         assert!(rx.try_recv().is_err());
         assert!(f.published().is_empty());
+    }
+
+    #[test]
+    fn revoke_user_closes_every_connection_and_close_forgets_the_user() {
+        let f = Fixture::new();
+        let other = Uuid::now_v7();
+        let (tx1, mut rx1) = unbounded_channel();
+        let (tx2, mut rx2) = unbounded_channel();
+        let (tx3, mut rx3) = unbounded_channel();
+        let (a, b, c) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+        f.reg.register_pending(f.user, a, Uuid::now_v7(), tx1, f.t0);
+        f.reg.register_pending(f.user, b, Uuid::now_v7(), tx2, f.t0);
+        f.reg.register_pending(other, c, Uuid::now_v7(), tx3, f.t0);
+        assert!(f.reg.mark_ready(f.user, a, Status::Online, f.t0));
+        f.reg.revoke_user(f.user);
+        assert_eq!(
+            rx1.try_recv().unwrap(),
+            Outbound::Frame(selfs("online", "online"))
+        );
+        assert_eq!(rx1.try_recv().unwrap(), Outbound::Close(4003));
+        assert_eq!(rx2.try_recv().unwrap(), Outbound::Close(4003));
+        assert!(rx3.try_recv().is_err());
+        assert!(!f.reg.mark_ready(f.user, b, Status::Online, f.t0));
+        f.reg.close(f.user, a, f.t0);
+        f.reg.close(f.user, b, f.t0);
+        assert_eq!(f.reg.user_count(), 1);
     }
 
     #[test]

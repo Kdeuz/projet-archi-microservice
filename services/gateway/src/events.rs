@@ -22,7 +22,11 @@ use uuid::Uuid;
 use crate::presence::{Registry, Status};
 
 pub const STREAM: &str = "IDENTITY";
-pub const FILTERS: [&str; 2] = ["identity.presence.chosen", "identity.session.revoked"];
+pub const FILTERS: [&str; 3] = [
+    "identity.presence.chosen",
+    "identity.session.revoked",
+    "identity.user.deleted",
+];
 const RETRY: Duration = Duration::from_secs(5);
 
 #[derive(Deserialize)]
@@ -30,6 +34,11 @@ struct Envelope {
     #[serde(rename = "type")]
     kind: String,
     data: Value,
+}
+
+#[derive(Deserialize)]
+struct UserDeleted {
+    user_id: Uuid,
 }
 
 #[derive(Deserialize)]
@@ -86,6 +95,11 @@ fn apply(registry: &Registry, payload: &[u8]) {
         "identity.session.revoked" => {
             if let Ok(r) = serde_json::from_value::<Revoked>(envelope.data) {
                 registry.revoke(&r.session_ids);
+            }
+        }
+        "identity.user.deleted" => {
+            if let Ok(d) = serde_json::from_value::<UserDeleted>(envelope.data) {
+                registry.revoke_user(d.user_id);
             }
         }
         _ => {}

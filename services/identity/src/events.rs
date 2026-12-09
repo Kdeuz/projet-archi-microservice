@@ -36,12 +36,31 @@ struct FileStored {
 }
 
 impl EventHandler for Handler {
-    async fn handle(&self, tx: &mut PgConnection, envelope: &Envelope) -> Result<(), BoxError> {
+    /// Objets du seau à effacer après le commit.
+    type Done = Vec<String>;
+
+    async fn handle(
+        &self,
+        tx: &mut PgConnection,
+        envelope: &Envelope,
+    ) -> Result<Vec<String>, BoxError> {
         match envelope.kind.as_str() {
-            "media.file.stored" => file_stored(tx, envelope).await,
+            "media.file.stored" => {
+                file_stored(tx, envelope).await?;
+                // Un ZIP stocké : les objets de l'export deviennent inutiles.
+                let stored: FileStored = serde_json::from_value(envelope.data.clone())?;
+                Ok(match (stored.purpose.as_str(), stored.export_id) {
+                    ("export", Some(export_id)) => self
+                        .parts
+                        .iter()
+                        .map(|part| export::object_name(export_id, part))
+                        .collect(),
+                    _ => Vec::new(),
+                })
+            }
             "media.export.part_ready" => {
                 let ready: PartReady = serde_json::from_value(envelope.data.clone())?;
-                exports::record_part(
+                let recorded = exports::record_part(
                     tx,
                     ready.export_id,
                     &ready.part,
@@ -49,33 +68,20 @@ impl EventHandler for Handler {
                     &self.parts,
                 )
                 .await?;
-                Ok(())
+                // Export absent : effacé avec le compte, la part est orpheline.
+                Ok(if recorded.is_none() {
+                    vec![ready.object_name]
+                } else {
+                    Vec::new()
+                })
             }
-            // Suppression de compte : story 1.10. Accusé sans effet.
-            _ => Ok(()),
+            _ => Ok(Vec::new()),
         }
     }
 
-    /// Un ZIP stocké : efface les objets de l'export du seau ; objet absent, aucun échec.
-    async fn after_commit(&self, envelope: &Envelope) {
-        if envelope.kind != "media.file.stored" {
-            return;
-        }
-        let Ok(stored) = serde_json::from_value::<FileStored>(envelope.data.clone()) else {
-            return;
-        };
-        if stored.purpose != "export" {
-            return;
-        }
-        let Some(export_id) = stored.export_id else {
-            return;
-        };
-        for part in &self.parts {
-            let name = export::object_name(export_id, part);
-            if let Err(error) = self.store.delete(name.as_str()).await {
-                tracing::warn!(%error, %name, "effacement d'une part d'export");
-            }
-        }
+    /// Efface les objets du seau ; objet absent, aucun échec.
+    async fn after_commit(&self, _envelope: &Envelope, objects: Vec<String>) {
+        export::delete_objects(&self.store, &objects).await;
     }
 }
 

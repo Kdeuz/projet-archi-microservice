@@ -18,7 +18,7 @@ const ACCESS_COOKIE: &str = "access_token";
 const REFRESH_COOKIE: &str = "refresh_token";
 const REFRESH_PATH: &str = "/api/identity/sessions";
 /// Au-delà, le mot de passe ne peut pas être valide : refus sans hachage.
-const MAX_LOGIN_PASSWORD_BYTES: usize = 256;
+pub(super) const MAX_LOGIN_PASSWORD_BYTES: usize = 256;
 
 #[derive(Deserialize)]
 pub struct LoginBody {
@@ -71,7 +71,7 @@ fn session_cookies(state: &AppState, access: &str, refresh: &str) -> Cookies {
     ])
 }
 
-fn cleared_cookies(state: &AppState) -> Cookies {
+pub(super) fn cleared_cookies(state: &AppState) -> Cookies {
     AppendHeaders([
         (SET_COOKIE, cookie(state, ACCESS_COOKIE, "", "/", 0)),
         (

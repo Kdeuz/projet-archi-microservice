@@ -189,6 +189,8 @@ async fn running_relay_wakes_on_notify_within_two_seconds(pool: PgPool) {
 struct Counting;
 
 impl common::consumer::EventHandler for Counting {
+    type Done = ();
+
     async fn handle(
         &self,
         tx: &mut sqlx::PgConnection,

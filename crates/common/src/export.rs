@@ -46,6 +46,25 @@ pub async fn put_part(store: &ObjectStore, name: &str, bytes: &[u8]) -> Result<(
     Ok(())
 }
 
+/// Efface des objets du seau ; un échec est journalisé, pas propagé.
+pub async fn delete_objects(store: &ObjectStore, names: &[String]) {
+    for name in names {
+        if let Err(error) = store.delete(name.as_str()).await {
+            tracing::warn!(%error, %name, "effacement d'une part d'export");
+        }
+    }
+}
+
+/// Efface les objets d'un export du seau ; un échec est journalisé, pas propagé.
+pub async fn delete_parts(
+    store: &ObjectStore,
+    export_id: impl std::fmt::Display,
+    parts: &[String],
+) {
+    let names: Vec<String> = parts.iter().map(|p| object_name(&export_id, p)).collect();
+    delete_objects(store, &names).await;
+}
+
 /// Lit un objet en entier.
 pub async fn read_part(store: &ObjectStore, name: &str) -> Result<Vec<u8>, BoxError> {
     use tokio::io::AsyncReadExt;

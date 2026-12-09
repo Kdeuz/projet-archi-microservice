@@ -95,14 +95,20 @@ pub async fn write_own_parts(
         let name = export::object_name(export_id, part);
         export::put_part(store, &name, &bytes).await?;
         let mut tx = pool.begin().await?;
-        record_part(&mut tx, export_id, part, &name, parts).await?;
+        let recorded = record_part(&mut tx, export_id, part, &name, parts).await?;
         tx.commit().await?;
+        if recorded.is_none() {
+            // Export effacé avec le compte : l'objet qu'on vient d'écrire est orphelin.
+            export::delete_parts(store, export_id, std::slice::from_ref(&part.to_string())).await;
+            return Ok(());
+        }
     }
     Ok(())
 }
 
 /// Note une part ; si c'était la dernière, passe l'export à `assembling` et écrit un seul
-/// `identity.export.parts_ready`. Retourne `true` pour la transaction qui l'a écrit.
+/// `identity.export.parts_ready`. Retourne `Some(true)` pour la transaction qui l'a écrit ;
+/// `None` : export absent, donc effacé avec le compte (la part est orpheline).
 /// `FOR UPDATE` sur l'export : deux dernières parts concurrentes se sérialisent.
 pub async fn record_part(
     tx: &mut PgConnection,
@@ -110,17 +116,20 @@ pub async fn record_part(
     part: &str,
     object_name: &str,
     parts: &[String],
-) -> Result<bool, common::outbox::BoxError> {
+) -> Result<Option<bool>, common::outbox::BoxError> {
     let status: Option<String> =
         sqlx::query_scalar("SELECT status FROM exports WHERE id = $1 FOR UPDATE")
             .bind(export_id)
             .fetch_optional(&mut *tx)
             .await?;
-    if !matches!(status.as_deref(), Some("requested" | "assembling")) {
-        return Ok(false);
+    let Some(status) = status else {
+        return Ok(None);
+    };
+    if !matches!(status.as_str(), "requested" | "assembling") {
+        return Ok(Some(false));
     }
     if !parts.iter().any(|p| p == part) {
-        return Ok(false);
+        return Ok(Some(false));
     }
     sqlx::query(
         "INSERT INTO export_parts (export_id, part, object_name) VALUES ($1, $2, $3) \
@@ -139,7 +148,7 @@ pub async fn record_part(
     .fetch_one(&mut *tx)
     .await?;
     if (noted as usize) < parts.len() {
-        return Ok(false);
+        return Ok(Some(false));
     }
     let user_id: Option<Uuid> = sqlx::query_scalar(
         "UPDATE exports SET status = 'assembling' WHERE id = $1 AND status = 'requested' \
@@ -149,7 +158,7 @@ pub async fn record_part(
     .fetch_optional(&mut *tx)
     .await?;
     let Some(user_id) = user_id else {
-        return Ok(false);
+        return Ok(Some(false));
     };
     let listed = sqlx::query(
         "SELECT part, object_name FROM export_parts WHERE export_id = $1 AND part = ANY($2) \
@@ -169,7 +178,7 @@ pub async fn record_part(
         json!({ "export_id": export_id, "user_id": user_id, "parts": listed }),
     )
     .await?;
-    Ok(true)
+    Ok(Some(true))
 }
 
 /// Un passage du travailleur : mi-délai, échéance, rétention. Heure de la base.
