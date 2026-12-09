@@ -181,7 +181,6 @@ references = [
   "architecture — docs/initiative-messagerie/tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/arch-epic-comptes-et-profils.md (AD-28)",
   "architecture — docs/initiative-messagerie/tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/contract.yaml",
 ]
-notes = ["Open question de l'arch-epic : Object Store de JetStream dans `async-nats` 0.53.0. En cas d'échec, Winston revoit AD-28."]
 after = [7]
 hitl = false
 risk = "high"
@@ -221,6 +220,7 @@ context = [
 references = [
   "architecture — docs/initiative-messagerie/tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/contract.yaml",
 ]
+notes = ["Story 9 : l'e-mail export_ready pointe vers {PUBLIC_BASE_URL}/settings/exports ; le client sert cette route."]
 after = [8, 10]
 hitl = false
 risk = "low"
