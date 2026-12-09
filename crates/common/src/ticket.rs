@@ -1,5 +1,5 @@
-//! Billets de média (AD-10, AD-27) : JWT EdDSA avec `kid`, `aud` = `media`, `jti` à usage unique.
-//! Story 1.5 : billet `upload` seulement ; le billet `read` arrive avec la story 1.9.
+//! Billets de média (AD-10, AD-27) : JWT EdDSA avec `kid`, `aud` = `media`. Le `jti` de `upload` est à usage unique ; le billet `read` reste réutilisable jusqu'à `exp`.
+//! Deux actions : `upload` (avatar, story 1.5) et `read` (export, story 1.9).
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -15,10 +15,24 @@ use crate::{
 };
 
 pub const TICKET_AUDIENCE: &str = "media";
-pub const ACT_UPLOAD: &str = "upload";
 pub const PURPOSE_AVATAR: &str = "avatar";
 
-/// Revendications du billet d'envoi (`contract.yaml`, `media_ticket`).
+/// Action du billet et ses champs propres (`contract.yaml`, `media_ticket`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "act", rename_all = "lowercase")]
+pub enum TicketAct {
+    Upload {
+        purpose: String,
+        owner_id: Uuid,
+        max_bytes: u64,
+        types: Vec<String>,
+    },
+    Read {
+        file_id: Uuid,
+    },
+}
+
+/// Revendications d'un billet de média : champs communs et action.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TicketClaims {
     pub iss: String,
@@ -26,11 +40,33 @@ pub struct TicketClaims {
     pub jti: Uuid,
     pub iat: u64,
     pub exp: u64,
-    pub act: String,
-    pub purpose: String,
-    pub owner_id: Uuid,
-    pub max_bytes: u64,
-    pub types: Vec<String>,
+    #[serde(flatten)]
+    pub act: TicketAct,
+}
+
+fn sign(
+    kid: &str,
+    key: &EncodingKey,
+    issuer: &str,
+    act: TicketAct,
+    ttl_seconds: u64,
+) -> Result<(String, TicketClaims), Problem> {
+    let iat = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(Problem::internal)?
+        .as_secs();
+    let claims = TicketClaims {
+        iss: issuer.to_owned(),
+        aud: TICKET_AUDIENCE.into(),
+        jti: Uuid::now_v7(),
+        iat,
+        exp: iat + ttl_seconds,
+        act,
+    };
+    let mut header = Header::new(Algorithm::EdDSA);
+    header.kid = Some(kid.to_owned());
+    let token = encode(&header, &claims, key).map_err(Problem::internal)?;
+    Ok((token, claims))
 }
 
 /// Signe un billet `upload` ; retourne le jeton et ses revendications (pour `exp`).
@@ -45,26 +81,29 @@ pub fn sign_upload(
     types: Vec<String>,
     ttl_seconds: u64,
 ) -> Result<(String, TicketClaims), Problem> {
-    let iat = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(Problem::internal)?
-        .as_secs();
-    let claims = TicketClaims {
-        iss: issuer.to_owned(),
-        aud: TICKET_AUDIENCE.into(),
-        jti: Uuid::now_v7(),
-        iat,
-        exp: iat + ttl_seconds,
-        act: ACT_UPLOAD.into(),
-        purpose: purpose.to_owned(),
-        owner_id,
-        max_bytes,
-        types,
-    };
-    let mut header = Header::new(Algorithm::EdDSA);
-    header.kid = Some(kid.to_owned());
-    let token = encode(&header, &claims, key).map_err(Problem::internal)?;
-    Ok((token, claims))
+    sign(
+        kid,
+        key,
+        issuer,
+        TicketAct::Upload {
+            purpose: purpose.to_owned(),
+            owner_id,
+            max_bytes,
+            types,
+        },
+        ttl_seconds,
+    )
+}
+
+/// Signe un billet `read` pour un fichier.
+pub fn sign_read(
+    kid: &str,
+    key: &EncodingKey,
+    issuer: &str,
+    file_id: Uuid,
+    ttl_seconds: u64,
+) -> Result<(String, TicketClaims), Problem> {
+    sign(kid, key, issuer, TicketAct::Read { file_id }, ttl_seconds)
 }
 
 /// Clés publiques des émetteurs par `kid`, lues de `MEDIA_TICKET_PUBLIC_KEYS`.
@@ -165,8 +204,31 @@ mod tests {
         let (enc, public) = pair(1);
         let v = TicketVerifier::from_env_value(&format!("k1={public}")).unwrap();
         let claims = v.verify(&sign(&enc, "k1", 300)).unwrap();
-        assert_eq!(claims.act, ACT_UPLOAD);
+        assert!(matches!(claims.act, TicketAct::Upload { .. }));
         assert_eq!(claims.aud, "media");
+    }
+
+    #[test]
+    fn read_ticket_round_trips_and_upload_stays_guarded() {
+        let (enc, public) = pair(1);
+        let v = TicketVerifier::from_env_value(&format!("k1={public}")).unwrap();
+        let file_id = Uuid::now_v7();
+        let (token, signed) = sign_read("k1", &enc, "identity", file_id, 900).unwrap();
+        assert_eq!(signed.exp - signed.iat, 900);
+        let claims = v.verify(&token).unwrap();
+        assert!(matches!(claims.act, TicketAct::Read { file_id: f } if f == file_id));
+        let upload = v.verify(&sign(&enc, "k1", 300)).unwrap();
+        assert!(!matches!(upload.act, TicketAct::Read { .. }));
+        // Un billet `read` n'est pas un billet `upload` : les champs d'envoi manquent.
+        let raw = token.split('.').nth(1).unwrap();
+        let json = String::from_utf8(
+            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(raw)
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(json.contains("\"act\":\"read\""));
+        assert!(!json.contains("max_bytes"));
     }
 
     #[test]

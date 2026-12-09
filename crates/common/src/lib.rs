@@ -4,6 +4,7 @@
 pub mod auth;
 pub mod consumer;
 pub mod error;
+pub mod export;
 pub mod json;
 pub mod outbox;
 pub mod service;

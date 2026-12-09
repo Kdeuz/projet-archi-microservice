@@ -6,7 +6,10 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use common::{AuthUser, Problem, ProblemCode, ticket::ACT_UPLOAD};
+use common::{
+    AuthUser, Problem, ProblemCode,
+    ticket::{TicketAct, TicketClaims},
+};
 use http_body_util::BodyExt;
 use serde::Deserialize;
 use serde_json::json;
@@ -19,6 +22,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(|| async {}))
         .route("/files", post(upload))
+        .route("/files/{file_id}", get(read_file))
         .route("/avatars/{file_id}", get(read_avatar))
         .fallback(|| async { Problem::new(ProblemCode::NotFound) })
         .with_state(state)
@@ -39,9 +43,15 @@ async fn upload(
     let invalid = || Problem::new(ProblemCode::TicketInvalid);
     let ticket = query.ticket.ok_or_else(invalid)?;
     let claims = state.tickets.verify(&ticket)?;
-    if claims.act != ACT_UPLOAD {
+    let TicketAct::Upload {
+        purpose,
+        owner_id,
+        max_bytes,
+        types,
+    } = &claims.act
+    else {
         return Err(invalid());
-    }
+    };
     let already: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM used_tickets WHERE jti = $1)")
             .bind(claims.jti)
@@ -53,7 +63,7 @@ async fn upload(
     }
 
     let too_large = || Problem::new(ProblemCode::FileTooLarge);
-    let max = claims.max_bytes;
+    let max = *max_bytes;
     let declared = request
         .headers()
         .get(header::CONTENT_LENGTH)
@@ -76,7 +86,7 @@ async fn upload(
 
     let mime = infer::get(&bytes)
         .map(|t| t.mime_type())
-        .filter(|m| claims.types.iter().any(|t| t == m))
+        .filter(|m| types.iter().any(|t| t == m))
         .ok_or_else(|| Problem::new(ProblemCode::UnsupportedType))?;
 
     let file_id = Uuid::now_v7();
@@ -88,7 +98,16 @@ async fn upload(
         .await
         .map_err(Problem::internal)?;
 
-    let stored = store(&state, &claims, file_id, mime, bytes.len() as i64).await;
+    let stored = store(
+        &state,
+        &claims,
+        purpose,
+        *owner_id,
+        file_id,
+        mime,
+        bytes.len() as i64,
+    )
+    .await;
     if let Err(problem) = stored {
         let _ = tokio::fs::remove_file(&path).await;
         return Err(problem);
@@ -102,9 +121,12 @@ async fn upload(
 
 /// Ligne `files` et `media.file.stored` dans une même transaction. Un conflit sur l'index
 /// `ticket_id` : billet déjà servi.
+#[allow(clippy::too_many_arguments)]
 async fn store(
     state: &AppState,
-    claims: &common::ticket::TicketClaims,
+    claims: &TicketClaims,
+    purpose: &str,
+    owner_id: Uuid,
     file_id: Uuid,
     mime: &str,
     size: i64,
@@ -133,8 +155,8 @@ async fn store(
          VALUES ($1, $2, $3, $4, $5, $6)",
     )
     .bind(file_id)
-    .bind(claims.owner_id)
-    .bind(&claims.purpose)
+    .bind(owner_id)
+    .bind(purpose)
     .bind(mime)
     .bind(size)
     .bind(claims.jti)
@@ -155,8 +177,8 @@ async fn store(
         "media.file.stored",
         json!({
             "file_id": file_id,
-            "owner_id": claims.owner_id,
-            "purpose": claims.purpose,
+            "owner_id": owner_id,
+            "purpose": purpose,
             "ticket_id": claims.jti,
             "export_id": null,
             "size_bytes": size,
@@ -195,6 +217,50 @@ async fn read_avatar(
     headers.insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, max-age=86400, immutable"),
+    );
+    Ok(response)
+}
+
+/// `GET /files/{file_id}?ticket=…` : billet `read` pour ce fichier, servi en pièce jointe
+/// (E01-REQ-37). Tout défaut du billet répond `403 ticket_invalid`.
+async fn read_file(
+    State(state): State<AppState>,
+    Path(file_id): Path<Uuid>,
+    Query(query): Query<UploadQuery>,
+) -> Result<Response, Problem> {
+    let invalid = || Problem::new(ProblemCode::TicketInvalid);
+    let ticket = query.ticket.ok_or_else(invalid)?;
+    let claims = state.tickets.verify(&ticket)?;
+    match claims.act {
+        TicketAct::Read { file_id: wanted } if wanted == file_id => {}
+        _ => return Err(invalid()),
+    }
+    let not_found = || Problem::new(ProblemCode::NotFound);
+    let row = sqlx::query("SELECT content_type FROM files WHERE id = $1")
+        .bind(file_id)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(Problem::internal)?
+        .ok_or_else(not_found)?;
+    let content_type: String = row.get("content_type");
+    let bytes = match tokio::fs::read(state.files_dir.join(file_id.to_string())).await {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(not_found()),
+        Err(e) => return Err(Problem::internal(e)),
+    };
+    let mut response = Response::new(Body::from(bytes));
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(&content_type).map_err(Problem::internal)?,
+    );
+    headers.insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    );
+    headers.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_static("attachment; filename=\"export.zip\""),
     );
     Ok(response)
 }

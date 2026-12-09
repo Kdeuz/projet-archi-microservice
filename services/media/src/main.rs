@@ -31,6 +31,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     common::outbox::ensure_stream(&jetstream, "MEDIA", &["media.>"])
         .await
         .map_err(|e| e.to_string())?;
+    let store = common::export::ensure_bucket(&jetstream)
+        .await
+        .map_err(|e| e.to_string())?;
 
     tokio::spawn(common::outbox::run_relay(
         pool.clone(),
@@ -52,6 +55,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         pool,
         events::Handler {
             files_dir: config.files_dir.clone(),
+            store,
         },
     ));
 

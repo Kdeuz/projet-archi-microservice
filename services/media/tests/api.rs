@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use async_nats::jetstream::object_store::ObjectStore;
 use axum::{
     Router,
     body::Body,
@@ -12,7 +13,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use common::{
     Claims,
     consumer::{self, Envelope},
-    ticket::{TicketClaims, sign_upload},
+    ticket::{TicketAct, TicketClaims, sign_read, sign_upload},
 };
 use ed25519_dalek::SigningKey;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
@@ -58,6 +59,15 @@ struct Media {
     app: Router,
     pool: PgPool,
     dir: PathBuf,
+    store: ObjectStore,
+}
+
+/// Seau `export-parts` du NATS de test (`compose.test.yaml`, `NATS_URL` par défaut
+/// `nats://127.0.0.1:4223`).
+async fn bucket() -> ObjectStore {
+    let url = std::env::var("NATS_URL").unwrap_or_else(|_| "nats://127.0.0.1:4223".into());
+    let js = async_nats::jetstream::new(async_nats::connect(url).await.expect("NATS joignable"));
+    common::export::ensure_bucket(&js).await.unwrap()
 }
 
 struct Reply {
@@ -90,6 +100,7 @@ impl Media {
             app: router(state),
             pool,
             dir,
+            store: bucket().await,
         }
     }
 
@@ -153,6 +164,13 @@ impl Media {
 
     async fn count(&self, sql: &'static str) -> i64 {
         sqlx::query_scalar(sql).fetch_one(&self.pool).await.unwrap()
+    }
+
+    fn handler(&self) -> events::Handler {
+        events::Handler {
+            files_dir: self.dir.clone(),
+            store: self.store.clone(),
+        }
     }
 
     fn files_on_disk(&self) -> usize {
@@ -250,11 +268,12 @@ fn custom_ticket(seed: u8, kid: &str, aud: &str, exp_offset: i64) -> String {
         jti: Uuid::now_v7(),
         iat,
         exp: (iat as i64 + exp_offset) as u64,
-        act: "upload".into(),
-        purpose: "avatar".into(),
-        owner_id: Uuid::now_v7(),
-        max_bytes: 2_097_152,
-        types: vec!["image/png".into()],
+        act: TicketAct::Upload {
+            purpose: "avatar".into(),
+            owner_id: Uuid::now_v7(),
+            max_bytes: 2_097_152,
+            types: vec!["image/png".into()],
+        },
     };
     let mut header = Header::new(Algorithm::EdDSA);
     header.kid = Some(kid.to_owned());
@@ -382,9 +401,7 @@ async fn file_released_deletes_row_and_file_once(pool: PgPool) {
         .upload(&m.ticket(Uuid::now_v7(), 2_097_152), png(50))
         .await;
     let id: Uuid = r.json()["file_id"].as_str().unwrap().parse().unwrap();
-    let handler = events::Handler {
-        files_dir: m.dir.clone(),
-    };
+    let handler = m.handler();
     let envelope = released(id);
     assert!(
         consumer::process(&m.pool, &handler, &envelope)
@@ -414,9 +431,7 @@ async fn ticket_replayed_after_its_file_was_released_is_403(pool: PgPool) {
     let r = m.upload(&ticket, png(50)).await;
     assert_eq!(r.status, StatusCode::CREATED);
     let id: Uuid = r.json()["file_id"].as_str().unwrap().parse().unwrap();
-    let handler = events::Handler {
-        files_dir: m.dir.clone(),
-    };
+    let handler = m.handler();
     consumer::process(&m.pool, &handler, &released(id))
         .await
         .unwrap();
@@ -425,4 +440,260 @@ async fn ticket_replayed_after_its_file_was_released_is_403(pool: PgPool) {
     assert_eq!(r.status, StatusCode::FORBIDDEN);
     assert_eq!(r.json()["code"], "ticket_invalid");
     assert_eq!(m.files_on_disk(), 0);
+}
+
+// ---------------------------------------------------------------- export
+
+fn event(kind: &str, data: Value) -> Envelope {
+    Envelope {
+        id: Uuid::now_v7(),
+        kind: kind.into(),
+        version: 1,
+        occurred_at: "2026-12-09T00:00:00.000000Z".into(),
+        producer: "identity".into(),
+        data,
+    }
+}
+
+async fn insert_file(pool: &PgPool, owner: Uuid, purpose: &str, size: i64) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO files (id, owner_id, purpose, content_type, size_bytes) \
+         VALUES ($1, $2, $3, 'image/png', $4)",
+    )
+    .bind(id)
+    .bind(owner)
+    .bind(purpose)
+    .bind(size)
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn export_requested_writes_own_rows_only_and_republishes_part_ready(pool: PgPool) {
+    let m = Media::new(pool).await;
+    let (owner, other) = (Uuid::now_v7(), Uuid::now_v7());
+    let mine = insert_file(&m.pool, owner, "avatar", 123).await;
+    let theirs = insert_file(&m.pool, other, "avatar", 456).await;
+    let export_id = Uuid::now_v7();
+    let data =
+        json!({ "export_id": export_id, "user_id": owner, "deadline_at": "2026-12-12T00:00:00Z" });
+    let handler = m.handler();
+    for _ in 0..2 {
+        assert!(
+            consumer::process(
+                &m.pool,
+                &handler,
+                &event("identity.export.requested", data.clone())
+            )
+            .await
+            .unwrap()
+        );
+    }
+    let name = format!("{export_id}/media.files.csv");
+    let csv = String::from_utf8(common::export::read_part(&m.store, &name).await.unwrap()).unwrap();
+    assert!(csv.starts_with("id,purpose,content_type,size_bytes,created_at\n"));
+    assert!(csv.contains(&mine.to_string()) && csv.contains(",123,"));
+    assert!(!csv.contains(&theirs.to_string()));
+    assert_eq!(
+        m.count("SELECT count(*) FROM outbox_events WHERE subject = 'media.export.part_ready'")
+            .await,
+        2
+    );
+    let payload: Value = sqlx::query_scalar(
+        "SELECT payload FROM outbox_events WHERE subject = 'media.export.part_ready' LIMIT 1",
+    )
+    .fetch_one(&m.pool)
+    .await
+    .unwrap();
+    assert_eq!(payload["object_name"], name);
+    assert_eq!(payload["part"], "media.files");
+}
+
+async fn put_parts(m: &Media, export_id: Uuid, user_id: Uuid) -> Value {
+    let mut parts = Vec::new();
+    for part in ["identity.account", "identity.sessions", "media.files"] {
+        let name = format!("{export_id}/{part}.csv");
+        common::export::put_part(&m.store, &name, format!("h\n{part}\n").as_bytes())
+            .await
+            .unwrap();
+        parts.push(json!({ "part": part, "object_name": name }));
+    }
+    json!({ "export_id": export_id, "user_id": user_id, "parts": parts })
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn parts_ready_builds_one_zip_even_when_delivered_twice(pool: PgPool) {
+    let m = Media::new(pool).await;
+    let (export_id, owner) = (Uuid::now_v7(), Uuid::now_v7());
+    let data = put_parts(&m, export_id, owner).await;
+    let handler = m.handler();
+    for _ in 0..2 {
+        consumer::process(
+            &m.pool,
+            &handler,
+            &event("identity.export.parts_ready", data.clone()),
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(
+        m.count("SELECT count(*) FROM files WHERE purpose = 'export'")
+            .await,
+        1
+    );
+    assert_eq!(
+        m.count("SELECT count(*) FROM outbox_events WHERE subject = 'media.file.stored'")
+            .await,
+        1
+    );
+    let stored: Value =
+        sqlx::query_scalar("SELECT payload FROM outbox_events WHERE subject = 'media.file.stored'")
+            .fetch_one(&m.pool)
+            .await
+            .unwrap();
+    assert_eq!(stored["purpose"], "export");
+    assert_eq!(stored["export_id"], export_id.to_string());
+    assert_eq!(stored["owner_id"], owner.to_string());
+    let file_id: Uuid = stored["file_id"].as_str().unwrap().parse().unwrap();
+    assert_eq!(m.files_on_disk(), 1);
+
+    let bytes = std::fs::read(m.dir.join(file_id.to_string())).unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    assert_eq!(archive.len(), 3);
+    let mut names: Vec<String> = archive
+        .file_names()
+        .map(|n| n.unwrap().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "identity.account.csv",
+            "identity.sessions.csv",
+            "media.files.csv"
+        ]
+    );
+    let mut content = String::new();
+    std::io::Read::read_to_string(
+        &mut archive.by_name("media.files.csv").unwrap(),
+        &mut content,
+    )
+    .unwrap();
+    assert_eq!(content, "h\nmedia.files\n");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn export_zip_is_not_an_avatar(pool: PgPool) {
+    let m = Media::new(pool).await;
+    let (export_id, owner) = (Uuid::now_v7(), Uuid::now_v7());
+    let data = put_parts(&m, export_id, owner).await;
+    consumer::process(
+        &m.pool,
+        &m.handler(),
+        &event("identity.export.parts_ready", data),
+    )
+    .await
+    .unwrap();
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM files WHERE purpose = 'export'")
+        .fetch_one(&m.pool)
+        .await
+        .unwrap();
+    let token = m.access_token(7, KID, "messagerie", 900);
+    assert_eq!(
+        m.get_avatar(id, Some(&token)).await.status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+impl Media {
+    async fn get_file(&self, id: Uuid, ticket: Option<&str>) -> Reply {
+        let uri = match ticket {
+            Some(t) => format!("/files/{id}?ticket={t}"),
+            None => format!("/files/{id}"),
+        };
+        self.send(Request::get(uri).body(Body::empty()).unwrap())
+            .await
+    }
+
+    async fn zip_file(&self) -> Uuid {
+        let (export_id, owner) = (Uuid::now_v7(), Uuid::now_v7());
+        let data = put_parts(self, export_id, owner).await;
+        consumer::process(
+            &self.pool,
+            &self.handler(),
+            &event("identity.export.parts_ready", data),
+        )
+        .await
+        .unwrap();
+        sqlx::query_scalar("SELECT id FROM files WHERE purpose = 'export'")
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn read_ticket_serves_the_zip_as_attachment(pool: PgPool) {
+    let m = Media::new(pool).await;
+    let id = m.zip_file().await;
+    let (ticket, _) = sign_read(KID, &encoding_key(7), "identity", id, 900).unwrap();
+    let r = m.get_file(id, Some(&ticket)).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.headers[header::CONTENT_TYPE], "application/zip");
+    assert_eq!(r.headers[header::CACHE_CONTROL], "no-store");
+    assert!(
+        r.headers[header::CONTENT_DISPOSITION]
+            .to_str()
+            .unwrap()
+            .starts_with("attachment")
+    );
+    assert_eq!(&r.body[..2], b"PK");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn bad_read_tickets_are_403_and_unknown_file_is_404(pool: PgPool) {
+    let m = Media::new(pool).await;
+    let id = m.zip_file().await;
+    let key = encoding_key(7);
+    let other = sign_read(KID, &key, "identity", Uuid::now_v7(), 900)
+        .unwrap()
+        .0;
+    let mut expired = sign_read(KID, &key, "identity", id, 900).unwrap().1;
+    expired.exp = expired.iat - 10;
+    let mut header = Header::new(Algorithm::EdDSA);
+    header.kid = Some(KID.to_owned());
+    let expired = encode(&header, &expired, &key).unwrap();
+    let foreign = sign_read(KID, &encoding_key(9), "identity", id, 900)
+        .unwrap()
+        .0;
+    let upload = m.ticket(Uuid::now_v7(), 100);
+    for ticket in [
+        Some(other),
+        Some(expired),
+        Some(foreign),
+        Some(upload),
+        None,
+    ] {
+        let r = m.get_file(id, ticket.as_deref()).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN);
+        assert_eq!(r.json()["code"], "ticket_invalid");
+    }
+    let missing = Uuid::now_v7();
+    let (ticket, _) = sign_read(KID, &key, "identity", missing, 900).unwrap();
+    assert_eq!(
+        m.get_file(missing, Some(&ticket)).await.status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn read_ticket_is_refused_on_upload(pool: PgPool) {
+    let m = Media::new(pool).await;
+    let (ticket, _) = sign_read(KID, &encoding_key(7), "identity", Uuid::now_v7(), 900).unwrap();
+    let r = m.upload(&ticket, png(50)).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(r.json()["code"], "ticket_invalid");
 }

@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use async_nats::jetstream::object_store::ObjectStore;
 use axum::extract::FromRef;
 use common::TokenVerifier;
 use sqlx::PgPool;
@@ -19,10 +20,12 @@ pub struct AppState {
     pub limiters: Arc<Limiters>,
     /// Hachage Argon2id vérifié quand l'identifiant de connexion est inconnu (AD-24).
     pub dummy_hash: Arc<String>,
+    /// Seau Object Store `export-parts` (AD-28).
+    pub store: ObjectStore,
 }
 
 impl AppState {
-    pub async fn new(pool: PgPool, config: Config) -> Result<Self, String> {
+    pub async fn new(pool: PgPool, config: Config, store: ObjectStore) -> Result<Self, String> {
         let verifier = TokenVerifier::from_env_value(&config.jwt_public_keys)?;
         let signer = TokenSigner::new(
             config.jwt_kid.clone(),
@@ -46,6 +49,7 @@ impl AppState {
             verifier,
             signer: Arc::new(signer),
             dummy_hash: Arc::new(dummy_hash),
+            store,
         })
     }
 }

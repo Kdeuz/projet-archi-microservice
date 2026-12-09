@@ -10,3 +10,6 @@
 - source_plan: `docs/initiative-messagerie/tickets/epic-comptes-et-profils/tickets/story-backend-presence-plan.md`
   summary: Le flux JetStream `IDENTITY` (`identity.>`) capte la requête NATS core `identity.session.check` ; à trancher par ADR ou RFC (sujet hors `identity.>`, ou sujets du flux restreints).
   evidence: Chaque ouverture de WebSocket stocke la requête 7 jours dans `IDENTITY` et reçoit un PubAck JetStream ; `gateway` filtre les réponses par leur forme (`services/gateway/src/ws.rs`, `check_session`) et « no responders » n'arrive jamais. Medium.
+- source_plan: `docs/initiative-messagerie/tickets/epic-comptes-et-profils/tickets/story-backend-export-des-donnees-plan.md`
+  summary: La table `exports` porte deux colonnes absentes de l'arch-epic E01 : `ready_at` (départ de la rétention de 7 jours) et `retried_at` (republication unique à mi-délai) ; Winston doit les reporter dans le schéma.
+  evidence: `services/identity/migrations/0006_exports.sql` contre le schéma `exports` de `arch-epic-comptes-et-profils.md`.

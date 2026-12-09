@@ -47,6 +47,12 @@ pub struct Config {
     pub avatar_max_bytes: u64,
     pub avatar_types: Vec<String>,
     pub media_upload_ticket_ttl: Duration,
+    pub media_read_ticket_ttl: Duration,
+    pub export_deadline: Duration,
+    pub export_file_retention: Duration,
+    pub export_worker_interval: Duration,
+    /// Parts attendues d'un export (`EXPORT_PARTS`, E02 ajoute celles de `core`).
+    pub export_parts: Vec<String>,
 
     pub login_per_identifier: (u32, Duration),
     pub login_per_ip: (u32, Duration),
@@ -131,6 +137,17 @@ impl Config {
                 .filter(|t| !t.is_empty())
                 .collect(),
             media_upload_ticket_ttl: secs("MEDIA_UPLOAD_TICKET_TTL_SECONDS", 5 * 60)?,
+            media_read_ticket_ttl: secs("MEDIA_READ_TICKET_TTL_SECONDS", 15 * 60)?,
+            export_deadline: secs("EXPORT_DEADLINE_SECONDS", 72 * 3600)?,
+            export_file_retention: secs("EXPORT_FILE_RETENTION_SECONDS", 7 * 24 * 3600)?,
+            export_worker_interval: secs("EXPORT_WORKER_INTERVAL_SECONDS", 15 * 60)?,
+            export_parts: get("EXPORT_PARTS")
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| "identity.account,identity.sessions,media.files".into())
+                .split(',')
+                .map(|t| t.trim().to_owned())
+                .filter(|t| !t.is_empty())
+                .collect(),
             login_per_identifier: (
                 num(&get, "RATE_LOGIN_PER_IDENTIFIER_COUNT", 5)?,
                 secs("RATE_LOGIN_PER_IDENTIFIER_WINDOW_SECONDS", 15 * 60)?,

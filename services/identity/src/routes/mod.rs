@@ -10,6 +10,7 @@ use crate::state::AppState;
 mod accounts;
 mod avatar;
 mod emails;
+mod exports;
 mod me;
 mod passwords;
 mod sessions;
@@ -34,6 +35,8 @@ pub fn router(state: AppState) -> Router {
             "/me/avatar-upload-tickets",
             post(avatar::create_upload_ticket),
         )
+        .route("/me/exports", post(exports::create).get(exports::list))
+        .route("/me/exports/{export_id}/download", get(exports::download))
         .fallback(|| async { Problem::new(ProblemCode::NotFound) })
         .with_state(state)
 }

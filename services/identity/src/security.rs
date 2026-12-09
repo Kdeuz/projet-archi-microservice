@@ -115,4 +115,19 @@ impl TokenSigner {
             ttl_seconds,
         )
     }
+
+    /// Billet `read` d'un fichier (AD-10, export) : même clé, audience `media`.
+    pub fn sign_read_ticket(
+        &self,
+        file_id: Uuid,
+        ttl_seconds: u64,
+    ) -> Result<(String, common::ticket::TicketClaims), Problem> {
+        common::ticket::sign_read(
+            &self.kid,
+            &self.key,
+            common::auth::ISSUER,
+            file_id,
+            ttl_seconds,
+        )
+    }
 }

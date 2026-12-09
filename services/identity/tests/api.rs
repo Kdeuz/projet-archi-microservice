@@ -1,14 +1,16 @@
 //! Tests d'intégration de l'API `identity` (`#[sqlx::test]`, base neuve par test).
 
+use async_nats::jetstream::object_store::ObjectStore;
 use axum::{
     Router,
     body::Body,
     http::{Request, StatusCode, header},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
+use common::consumer::{self, Envelope};
 use ed25519_dalek::SigningKey;
 use http_body_util::BodyExt;
-use identity::{MIGRATOR, config::Config, purge, router, state::AppState};
+use identity::{MIGRATOR, config::Config, events, exports, purge, router, state::AppState};
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
 use tower::ServiceExt;
@@ -78,6 +80,8 @@ impl Reply {
 struct Api {
     app: Router,
     pool: PgPool,
+    store: ObjectStore,
+    config: Config,
 }
 
 impl Api {
@@ -86,10 +90,19 @@ impl Api {
     }
 
     async fn with_config(pool: PgPool, config: Config) -> Self {
-        let state = AppState::new(pool.clone(), config).await.unwrap();
+        // Seau réel du NATS de test (`compose.test.yaml`, port 4223 par défaut).
+        let url = std::env::var("NATS_URL").unwrap_or_else(|_| "nats://127.0.0.1:4223".into());
+        let js =
+            async_nats::jetstream::new(async_nats::connect(url).await.expect("NATS joignable"));
+        let store = common::export::ensure_bucket(&js).await.unwrap();
+        let state = AppState::new(pool.clone(), config.clone(), store.clone())
+            .await
+            .unwrap();
         Self {
             app: router(state),
             pool,
+            store,
+            config,
         }
     }
 
@@ -1433,8 +1446,6 @@ async fn email_change_requests_are_limited_to_three_per_hour_per_address(pool: P
 
 // ---------------------------------------------------------------- pseudo et avatar
 
-use common::consumer::{self, Envelope};
-
 fn stored_event(file_id: Uuid, owner: Uuid, purpose: &str) -> Envelope {
     Envelope {
         id: Uuid::now_v7(),
@@ -1559,11 +1570,20 @@ async fn upload_ticket_has_the_contract_fields_and_lasts_five_minutes(pool: PgPo
     .unwrap();
     let claims = verifier.verify(ticket).unwrap();
     assert_eq!(claims.aud, "media");
-    assert_eq!(claims.act, "upload");
-    assert_eq!(claims.purpose, "avatar");
-    assert_eq!(claims.owner_id, user_id(&api, "neo").await);
-    assert_eq!(claims.max_bytes, 2_097_152);
-    assert_eq!(claims.types, vec!["image/jpeg", "image/png"]);
+    let owner = user_id(&api, "neo").await;
+    let common::ticket::TicketAct::Upload {
+        purpose,
+        owner_id,
+        max_bytes,
+        types,
+    } = claims.act
+    else {
+        panic!("billet upload attendu");
+    };
+    assert_eq!(purpose, "avatar");
+    assert_eq!(owner_id, owner);
+    assert_eq!(max_bytes, 2_097_152);
+    assert_eq!(types, vec!["image/jpeg", "image/png"]);
     assert_eq!(claims.exp - claims.iat, 300);
     // Un billet n'est pas un jeton d'accès.
     let as_access = api
@@ -1590,7 +1610,7 @@ async fn file_stored_sets_the_avatar_and_releases_the_previous_one(pool: PgPool)
     let api = Api::new(pool).await;
     let (cookie, _) = api.active_session("neo@example.com", "neo").await;
     let owner = user_id(&api, "neo").await;
-    let handler = identity::events::Handler;
+    let handler = api.handler();
     let (first, second) = (Uuid::now_v7(), Uuid::now_v7());
 
     let applied = consumer::process(&api.pool, &handler, &stored_event(first, owner, "avatar"))
@@ -1625,7 +1645,7 @@ async fn file_stored_sets_the_avatar_and_releases_the_previous_one(pool: PgPool)
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn file_stored_for_an_inactive_or_unknown_account_releases_the_new_file(pool: PgPool) {
     let api = Api::new(pool).await;
-    let handler = identity::events::Handler;
+    let handler = api.handler();
     // Compte non vérifié.
     api.register("late@example.com", "late", "secret").await;
     let unverified = user_id(&api, "late").await;
@@ -1654,22 +1674,22 @@ async fn file_stored_for_an_inactive_or_unknown_account_releases_the_new_file(po
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn file_stored_with_the_export_purpose_is_ignored(pool: PgPool) {
+async fn file_stored_with_the_export_purpose_for_an_unknown_export_is_released(pool: PgPool) {
     let api = Api::new(pool).await;
     let (cookie, _) = api.active_session("neo@example.com", "neo").await;
     let owner = user_id(&api, "neo").await;
-    let before = api.count("SELECT count(*) FROM outbox_events").await;
+    let file = Uuid::now_v7();
     consumer::process(
         &api.pool,
-        &identity::events::Handler,
-        &stored_event(Uuid::now_v7(), owner, "export"),
+        &api.handler(),
+        &stored_event(file, owner, "export"),
     )
     .await
     .unwrap();
     assert!(api.get("/me", Some(&cookie)).await.json()["avatar_file_id"].is_null());
     assert_eq!(
-        api.count("SELECT count(*) FROM outbox_events").await,
-        before
+        outbox_payloads(&api, "identity.file.released").await,
+        vec![json!({ "file_id": file })]
     );
 }
 
@@ -1679,7 +1699,7 @@ async fn replayed_file_stored_has_one_effect_and_one_processed_row(pool: PgPool)
     api.active_session("neo@example.com", "neo").await;
     let owner = user_id(&api, "neo").await;
     let envelope = stored_event(Uuid::now_v7(), owner, "avatar");
-    let handler = identity::events::Handler;
+    let handler = api.handler();
     assert!(
         consumer::process(&api.pool, &handler, &envelope)
             .await
@@ -1836,5 +1856,472 @@ async fn logout_writes_one_revocation_with_the_session_and_none_when_already_gon
         api.count("SELECT count(*) FROM outbox_events WHERE subject = 'identity.session.revoked'")
             .await,
         1
+    );
+}
+
+// ---------------------------------------------------------------- export
+
+impl Api {
+    fn handler(&self) -> events::Handler {
+        events::Handler {
+            store: self.store.clone(),
+            parts: self.config.export_parts.clone(),
+        }
+    }
+
+    async fn export_for(&self, cookie: &str) -> (Uuid, Reply) {
+        let r = self
+            .post_json_cookie("/me/exports", json!({}), cookie)
+            .await;
+        assert_eq!(r.status, StatusCode::ACCEPTED, "{:?}", r.json());
+        (r.json()["export_id"].as_str().unwrap().parse().unwrap(), r)
+    }
+
+    async fn feed(&self, kind: &str, data: Value) -> bool {
+        consumer::process(&self.pool, &self.handler(), &envelope(kind, data))
+            .await
+            .unwrap()
+    }
+
+    async fn outbox(&self, subject: &str) -> Vec<Value> {
+        sqlx::query_scalar(
+            "SELECT payload FROM outbox_events WHERE subject = $1 ORDER BY created_at, id",
+        )
+        .bind(subject)
+        .fetch_all(&self.pool)
+        .await
+        .unwrap()
+    }
+
+    async fn status(&self, id: Uuid) -> String {
+        sqlx::query_scalar("SELECT status FROM exports WHERE id = $1")
+            .bind(id)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    async fn part_object(&self, id: Uuid, part: &str) -> Option<String> {
+        common::export::read_part(&self.store, &common::export::object_name(id, part))
+            .await
+            .ok()
+            .map(|b| String::from_utf8(b).unwrap())
+    }
+
+    /// Export dans l'état voulu, avec une ligne par part de `identity`.
+    async fn export_in_state(&self, cookie: &str, status: &str) -> Uuid {
+        let (id, _) = self.export_for(cookie).await;
+        let file_id = Uuid::now_v7();
+        sqlx::query("UPDATE exports SET status = $2, file_id = $3, ready_at = now() WHERE id = $1")
+            .bind(id)
+            .bind(status)
+            .bind(file_id)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        id
+    }
+}
+
+fn envelope(kind: &str, data: Value) -> Envelope {
+    Envelope {
+        id: Uuid::now_v7(),
+        kind: kind.into(),
+        version: 1,
+        occurred_at: "2026-12-09T00:00:00.000000Z".into(),
+        producer: "media".into(),
+        data,
+    }
+}
+
+fn media_part(export_id: Uuid) -> Value {
+    json!({
+        "export_id": export_id,
+        "part": "media.files",
+        "object_name": format!("{export_id}/media.files.csv"),
+    })
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn export_request_needs_a_session(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let r = api.post_cookie("/me/exports", "").await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.code(), "unauthenticated");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn export_request_sets_72h_deadline_and_writes_the_event(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let (cookie, _) = api.active_session("a@b.fr", "alice").await;
+    let (id, r) = api.export_for(&cookie).await;
+    assert!(r.json()["deadline_at"].as_str().unwrap().ends_with('Z'));
+    let gap: bool = sqlx::query_scalar(
+        "SELECT deadline_at - requested_at = interval '72 hours' AND status = 'requested' \
+         FROM exports WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(&api.pool)
+    .await
+    .unwrap();
+    assert!(gap);
+    let events = api.outbox("identity.export.requested").await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["export_id"], id.to_string());
+    assert_eq!(events[0]["deadline_at"], r.json()["deadline_at"]);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn second_request_while_in_progress_returns_the_same_export(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let (cookie, _) = api.active_session("a@b.fr", "alice").await;
+    let (id, first) = api.export_for(&cookie).await;
+    let (again, second) = api.export_for(&cookie).await;
+    assert_eq!(id, again);
+    assert_eq!(first.json()["deadline_at"], second.json()["deadline_at"]);
+    assert_eq!(api.count("SELECT count(*) FROM exports").await, 1);
+    assert_eq!(api.outbox("identity.export.requested").await.len(), 1);
+
+    // Une demande après un export `ready` crée un nouvel export.
+    sqlx::query("UPDATE exports SET status = 'ready'")
+        .execute(&api.pool)
+        .await
+        .unwrap();
+    let (next, _) = api.export_for(&cookie).await;
+    assert_ne!(id, next);
+    assert_eq!(api.count("SELECT count(*) FROM exports").await, 2);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn export_list_shows_only_own_exports(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let (a, _) = api.active_session("a@b.fr", "alice").await;
+    let (b, _) = api.active_session("b@b.fr", "bobby").await;
+    let (id_a, _) = api.export_for(&a).await;
+    api.export_for(&b).await;
+    let r = api.get("/me/exports", Some(&a)).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let list = r.json()["exports"].as_array().unwrap().clone();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["export_id"], id_a.to_string());
+    assert_eq!(list[0]["status"], "requested");
+    assert!(list[0]["requested_at"].is_string() && list[0]["deadline_at"].is_string());
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn identity_parts_are_written_without_any_hash(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let (cookie, _) = api.active_session("a@b.fr", "alice").await;
+    api.active_session("b@b.fr", "bobby").await;
+    let (id, _) = api.export_for(&cookie).await;
+    let account = api.part_object(id, "identity.account").await.unwrap();
+    assert!(account.starts_with(
+        "id,email,username,status,chosen_presence,avatar_file_id,created_at,verified_at\n"
+    ));
+    assert!(account.contains("a@b.fr") && account.contains("alice"));
+    assert!(!account.contains("b@b.fr"));
+    let sessions = api.part_object(id, "identity.sessions").await.unwrap();
+    assert!(sessions.starts_with("id,created_at,expires_at,rotated_at\n"));
+    assert_eq!(sessions.lines().count(), 2);
+    for csv in [&account, &sessions] {
+        assert!(!csv.contains("argon2") && !csv.contains("hash"));
+    }
+    assert!(api.part_object(id, "media.files").await.is_none());
+    assert_eq!(api.count("SELECT count(*) FROM export_parts").await, 2);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn completeness_writes_parts_ready_once_even_for_simultaneous_parts(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let (cookie, _) = api.active_session("a@b.fr", "alice").await;
+    let (id, _) = api.export_for(&cookie).await;
+    let handler = api.handler();
+    sqlx::query("DELETE FROM export_parts WHERE export_id = $1 AND part = 'identity.sessions'")
+        .bind(id)
+        .execute(&api.pool)
+        .await
+        .unwrap();
+    let mut sessions = media_part(id);
+    sessions["part"] = json!("identity.sessions");
+    sessions["object_name"] = json!(format!("{id}/identity.sessions.csv"));
+    let (e1, e2) = (
+        envelope("media.export.part_ready", media_part(id)),
+        envelope("media.export.part_ready", sessions),
+    );
+    let (r1, r2) = tokio::join!(
+        consumer::process(&api.pool, &handler, &e1),
+        consumer::process(&api.pool, &handler, &e2)
+    );
+    assert!(r1.unwrap() && r2.unwrap());
+    assert_eq!(api.status(id).await, "assembling");
+    let ready = api.outbox("identity.export.parts_ready").await;
+    assert_eq!(ready.len(), 1);
+    assert_eq!(ready[0]["user_id"].as_str().unwrap().len(), 36);
+    assert_eq!(ready[0]["parts"].as_array().unwrap().len(), 3);
+    assert_eq!(api.count("SELECT count(*) FROM export_parts").await, 3);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn export_request_is_401_when_the_account_is_not_active(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let (cookie, _) = api.active_session("a@b.fr", "alice").await;
+    sqlx::query("UPDATE users SET status = 'deleted'")
+        .execute(&api.pool)
+        .await
+        .unwrap();
+    let r = api
+        .post_json_cookie("/me/exports", json!({}), &cookie)
+        .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(api.count("SELECT count(*) FROM exports").await, 0);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn unknown_part_or_export_is_noted_nowhere(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let (cookie, _) = api.active_session("a@b.fr", "alice").await;
+    let (id, _) = api.export_for(&cookie).await;
+    api.feed(
+        "media.export.part_ready",
+        json!({ "export_id": id, "part": "core.messages", "object_name": "x" }),
+    )
+    .await;
+    api.feed("media.export.part_ready", media_part(Uuid::now_v7()))
+        .await;
+    assert_eq!(api.count("SELECT count(*) FROM export_parts").await, 2);
+    assert_eq!(api.status(id).await, "requested");
+    assert!(api.outbox("identity.export.parts_ready").await.is_empty());
+}
+
+fn stored(file_id: Uuid, owner: Uuid, export_id: Uuid) -> Value {
+    json!({
+        "file_id": file_id, "owner_id": owner, "purpose": "export",
+        "ticket_id": null, "export_id": export_id, "size_bytes": 10,
+    })
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn stored_zip_makes_the_export_ready_sends_the_mail_and_clears_parts(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let (cookie, _) = api.active_session("a@b.fr", "alice").await;
+    let (id, _) = api.export_for(&cookie).await;
+    api.feed("media.export.part_ready", media_part(id)).await;
+    common::export::put_part(&api.store, &format!("{id}/media.files.csv"), b"x")
+        .await
+        .unwrap();
+    assert!(api.part_object(id, "identity.account").await.is_some());
+    let owner: Uuid = sqlx::query_scalar("SELECT user_id FROM exports WHERE id = $1")
+        .bind(id)
+        .fetch_one(&api.pool)
+        .await
+        .unwrap();
+    let file_id = Uuid::now_v7();
+    api.feed("media.file.stored", stored(file_id, owner, id))
+        .await;
+    assert_eq!(api.status(id).await, "ready");
+    let row =
+        sqlx::query("SELECT file_id, ready_at IS NOT NULL AS stamped FROM exports WHERE id = $1")
+            .bind(id)
+            .fetch_one(&api.pool)
+            .await
+            .unwrap();
+    assert_eq!(row.get::<Option<Uuid>, _>("file_id"), Some(file_id));
+    assert!(row.get::<bool, _>("stamped"));
+    assert_eq!(api.mails("a@b.fr", "export_ready").await, 1);
+    for part in ["identity.account", "identity.sessions", "media.files"] {
+        assert!(api.part_object(id, part).await.is_none(), "{part}");
+    }
+    assert!(api.outbox("identity.file.released").await.is_empty());
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn zip_of_a_failed_or_unknown_export_is_released(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let (cookie, _) = api.active_session("a@b.fr", "alice").await;
+    let id = api.export_in_state(&cookie, "failed").await;
+    let owner = Uuid::now_v7();
+    let (f1, f2) = (Uuid::now_v7(), Uuid::now_v7());
+    api.feed("media.file.stored", stored(f1, owner, id)).await;
+    api.feed("media.file.stored", stored(f2, owner, Uuid::now_v7()))
+        .await;
+    assert_eq!(api.status(id).await, "failed");
+    let released = api.outbox("identity.file.released").await;
+    assert_eq!(released.len(), 2);
+    assert_eq!(api.mails("a@b.fr", "export_ready").await, 0);
+}
+
+fn read_ticket_claims(token: &str) -> common::ticket::TicketClaims {
+    let public = SigningKey::from_bytes(&SEED).verifying_key().to_bytes();
+    common::ticket::TicketVerifier::from_env_value(&format!("test-1={}", STANDARD.encode(public)))
+        .unwrap()
+        .verify(token)
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn download_redirects_the_owner_with_a_15_minute_read_ticket(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let (cookie, _) = api.active_session("a@b.fr", "alice").await;
+    let id = api.export_in_state(&cookie, "ready").await;
+    let file_id: Uuid = sqlx::query_scalar("SELECT file_id FROM exports WHERE id = $1")
+        .bind(id)
+        .fetch_one(&api.pool)
+        .await
+        .unwrap();
+    let r = api
+        .get(&format!("/me/exports/{id}/download"), Some(&cookie))
+        .await;
+    assert_eq!(r.status, StatusCode::FOUND);
+    assert_eq!(r.headers[header::CACHE_CONTROL], "no-store");
+    let location = r.headers[header::LOCATION].to_str().unwrap().to_owned();
+    let prefix = format!("/api/media/files/{file_id}?ticket=");
+    assert!(location.starts_with(&prefix), "{location}");
+    let claims = read_ticket_claims(&location[prefix.len()..]);
+    assert_eq!(claims.exp - claims.iat, 900);
+    assert!(matches!(
+        claims.act,
+        common::ticket::TicketAct::Read { file_id: f } if f == file_id
+    ));
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn download_refuses_other_users_and_states_that_are_not_ready(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let (a, _) = api.active_session("a@b.fr", "alice").await;
+    let (b, _) = api.active_session("b@b.fr", "bobby").await;
+    let id = api.export_in_state(&a, "ready").await;
+    let url = format!("/me/exports/{id}/download");
+    let r = api.get(&url, Some(&b)).await;
+    assert_eq!(
+        (r.status, r.code().as_str()),
+        (StatusCode::FORBIDDEN, "forbidden")
+    );
+    let r = api
+        .get(
+            &format!("/me/exports/{}/download", Uuid::now_v7()),
+            Some(&a),
+        )
+        .await;
+    assert_eq!(
+        (r.status, r.code().as_str()),
+        (StatusCode::NOT_FOUND, "not_found")
+    );
+    assert_eq!(api.get(&url, None).await.status, StatusCode::UNAUTHORIZED);
+    for (status, expected, code) in [
+        ("requested", StatusCode::CONFLICT, "export_not_ready"),
+        ("assembling", StatusCode::CONFLICT, "export_not_ready"),
+        ("failed", StatusCode::GONE, "export_unavailable"),
+        ("expired", StatusCode::GONE, "export_unavailable"),
+    ] {
+        sqlx::query("UPDATE exports SET status = $2 WHERE id = $1")
+            .bind(id)
+            .bind(status)
+            .execute(&api.pool)
+            .await
+            .unwrap();
+        let r = api.get(&url, Some(&a)).await;
+        assert_eq!((r.status, r.code().as_str()), (expected, code), "{status}");
+    }
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn worker_at_half_delay_rewrites_own_parts_and_republishes_once(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let (cookie, _) = api.active_session("a@b.fr", "alice").await;
+    let (id, _) = api.export_for(&cookie).await;
+    // Avant la mi-délai : rien.
+    exports::sweep_once(&api.pool, &api.store, &api.config)
+        .await
+        .unwrap();
+    assert_eq!(api.outbox("identity.export.requested").await.len(), 1);
+
+    // Parts de `identity` perdues, 40 h écoulées sur 72.
+    sqlx::query("DELETE FROM export_parts")
+        .execute(&api.pool)
+        .await
+        .unwrap();
+    api.store
+        .delete(format!("{id}/identity.account.csv").as_str())
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE exports SET requested_at = now() - interval '40 hours', \
+         deadline_at = now() + interval '32 hours'",
+    )
+    .execute(&api.pool)
+    .await
+    .unwrap();
+    exports::sweep_once(&api.pool, &api.store, &api.config)
+        .await
+        .unwrap();
+    assert_eq!(api.outbox("identity.export.requested").await.len(), 2);
+    assert!(api.part_object(id, "identity.account").await.is_some());
+    assert_eq!(api.count("SELECT count(*) FROM export_parts").await, 2);
+
+    exports::sweep_once(&api.pool, &api.store, &api.config)
+        .await
+        .unwrap();
+    assert_eq!(api.outbox("identity.export.requested").await.len(), 2);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn worker_fails_an_export_at_its_deadline_without_mail(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let (cookie, _) = api.active_session("a@b.fr", "alice").await;
+    let (id, _) = api.export_for(&cookie).await;
+    sqlx::query("UPDATE exports SET requested_at = now() - interval '73 hours', deadline_at = now() - interval '1 hour'")
+        .execute(&api.pool)
+        .await
+        .unwrap();
+    exports::sweep_once(&api.pool, &api.store, &api.config)
+        .await
+        .unwrap();
+    assert_eq!(api.status(id).await, "failed");
+    assert_eq!(api.mails("a@b.fr", "export_ready").await, 0);
+    // Un export `ready` n'est pas touché par l'échéance.
+    let (cookie2, _) = api.active_session("b@b.fr", "bobby").await;
+    let ready = api.export_in_state(&cookie2, "ready").await;
+    sqlx::query("UPDATE exports SET deadline_at = now() - interval '1 hour' WHERE id = $1")
+        .bind(ready)
+        .execute(&api.pool)
+        .await
+        .unwrap();
+    exports::sweep_once(&api.pool, &api.store, &api.config)
+        .await
+        .unwrap();
+    assert_eq!(api.status(ready).await, "ready");
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn worker_expires_a_ready_export_after_seven_days(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let (cookie, _) = api.active_session("a@b.fr", "alice").await;
+    let id = api.export_in_state(&cookie, "ready").await;
+    let file_id: Uuid = sqlx::query_scalar("SELECT file_id FROM exports WHERE id = $1")
+        .bind(id)
+        .fetch_one(&api.pool)
+        .await
+        .unwrap();
+    exports::sweep_once(&api.pool, &api.store, &api.config)
+        .await
+        .unwrap();
+    assert_eq!(api.status(id).await, "ready");
+    sqlx::query("UPDATE exports SET ready_at = now() - interval '8 days'")
+        .execute(&api.pool)
+        .await
+        .unwrap();
+    exports::sweep_once(&api.pool, &api.store, &api.config)
+        .await
+        .unwrap();
+    assert_eq!(api.status(id).await, "expired");
+    let released = api.outbox("identity.file.released").await;
+    assert_eq!(released.len(), 1);
+    assert_eq!(released[0]["file_id"], file_id.to_string());
+    let r = api
+        .get(&format!("/me/exports/{id}/download"), Some(&cookie))
+        .await;
+    assert_eq!(
+        (r.status, r.code().as_str()),
+        (StatusCode::GONE, "export_unavailable")
     );
 }

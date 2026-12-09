@@ -52,7 +52,7 @@ pub async fn enqueue(
     Ok(())
 }
 
-/// Sujet et corps d'un gabarit. `None` : gabarit inconnu (`export_ready` : story 1.9).
+/// Sujet et corps d'un gabarit. `None` : gabarit inconnu.
 pub fn render(template: &str, params: &Value, public_base_url: &str) -> Option<(String, String)> {
     match template {
         "verify_email" => {
@@ -113,6 +113,13 @@ pub fn render(template: &str, params: &Value, public_base_url: &str) -> Option<(
             "Bonjour,\n\nL'adresse e-mail de votre compte vient d'être remplacée par une autre.\n\
              Si ce n'était pas vous, réinitialisez votre mot de passe sans attendre.\n"
                 .into(),
+        )),
+        "export_ready" => Some((
+            "Votre export de données est prêt".into(),
+            format!(
+                "Bonjour,\n\nL'export de vos données est prêt. Téléchargez-le depuis cette page \
+                 (valable 7 jours) :\n{public_base_url}/settings/exports\n"
+            ),
         )),
         _ => None,
     }
@@ -262,6 +269,8 @@ mod tests {
         ));
         assert!(body_has_path("change_email", "/confirm-email?token=abc"));
         assert!(render("email_changed_notice", &json!({}), "http://x").is_some());
-        assert!(render("export_ready", &json!({}), "http://x").is_none());
+        let (_, body) = render("export_ready", &json!({}), "http://x").unwrap();
+        assert!(body.contains("http://x/settings/exports"));
+        assert!(render("inconnu", &json!({}), "http://x").is_none());
     }
 }
