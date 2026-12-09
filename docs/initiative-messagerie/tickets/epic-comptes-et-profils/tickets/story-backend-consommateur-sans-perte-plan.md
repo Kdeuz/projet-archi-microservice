@@ -3,7 +3,7 @@ title: 'Backend : consommateur sans perte'
 type: feature
 ticket: '12'
 created: '2026-12-09'
-status: built
+status: done
 baseline_revision: 'e404ba8542ce206eb4b58877c75be90cd5c306bd'
 route: full
 route_source: pinned

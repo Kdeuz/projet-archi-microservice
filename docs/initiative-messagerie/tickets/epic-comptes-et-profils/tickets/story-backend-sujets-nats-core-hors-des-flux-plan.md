@@ -3,7 +3,7 @@ title: 'Backend : sujets NATS core hors des flux'
 type: refactor
 ticket: '13'
 created: '2026-12-09'
-status: built
+status: done
 baseline_revision: '324b032b1fe7ea16401f45ab0eb70c0175876181'
 route: full
 route_source: pinned

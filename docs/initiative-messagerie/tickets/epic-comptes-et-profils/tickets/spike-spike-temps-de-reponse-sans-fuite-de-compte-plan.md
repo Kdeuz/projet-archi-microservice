@@ -3,7 +3,7 @@ title: 'Spike : temps de réponse sans fuite de compte'
 type: chore
 ticket: '14'
 created: '2026-12-09'
-status: built
+status: done
 baseline_revision: 'b0b1ce743b19d6f709b198e7f2519b41e782d5b8'
 route: full
 route_source: pinned
