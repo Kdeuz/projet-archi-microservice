@@ -6,7 +6,7 @@ mod support;
 
 use std::time::Duration;
 
-use futures_util::SinkExt;
+use futures_util::{SinkExt, StreamExt};
 use gateway::presence::Status;
 use serde_json::json;
 use support::*;
@@ -342,4 +342,88 @@ async fn presence_responder_answers_published_status_and_offline_for_unknown() {
         .collect();
     assert!(statuses.contains(&json!({ "user_id": user, "status": "dnd" })));
     assert!(statuses.contains(&json!({ "user_id": unknown, "status": "offline" })));
+}
+
+/// Abonnement aux `gateway.typing.started` d'un utilisateur.
+async fn watch_typing(
+    h: &Harness,
+    user: Uuid,
+) -> tokio::sync::mpsc::UnboundedReceiver<serde_json::Value> {
+    let mut sub = h.nats.subscribe("gateway.typing.started").await.unwrap();
+    h.nats.flush().await.unwrap();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Some(m) = sub.next().await {
+            let v: serde_json::Value = serde_json::from_slice(&m.payload).unwrap();
+            if v["user_id"] == json!(user) {
+                let _ = tx.send(v);
+            }
+        }
+    });
+    rx
+}
+
+#[tokio::test]
+async fn two_typing_frames_within_a_second_publish_once() {
+    let h = Harness::start(300).await;
+    let (user, sid) = h.session(Status::Online);
+    let mut seen = watch_typing(&h, user).await;
+    let mut ws = h.connect(user, sid).await;
+    expect_self(&mut ws, "online", "online").await;
+    let conversation = Uuid::now_v7();
+    typing(&mut ws, conversation).await;
+    typing(&mut ws, conversation).await;
+    let first = tokio::time::timeout(Duration::from_secs(5), seen.recv())
+        .await
+        .expect("publication attendue")
+        .unwrap();
+    assert_eq!(
+        first,
+        json!({ "user_id": user, "conversation_id": conversation })
+    );
+    let second = tokio::time::timeout(Duration::from_millis(600), seen.recv()).await;
+    assert!(
+        second.is_err(),
+        "une seule publication attendue, reçu {second:?}"
+    );
+    // 3 s après la publication, la trame suivante passe de nouveau.
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    typing(&mut ws, conversation).await;
+    let third = tokio::time::timeout(Duration::from_secs(5), seen.recv())
+        .await
+        .expect("publication attendue après 3 s")
+        .unwrap();
+    assert_eq!(third["conversation_id"], json!(conversation));
+}
+
+#[tokio::test]
+async fn typing_with_a_missing_or_invalid_conversation_is_ignored_and_keeps_the_throttle_free() {
+    let h = Harness::start(300).await;
+    let (user, sid) = h.session(Status::Online);
+    let mut seen = watch_typing(&h, user).await;
+    let mut ws = h.connect(user, sid).await;
+    expect_self(&mut ws, "online", "online").await;
+    for data in [
+        json!({}),
+        json!({ "conversation_id": "pas-un-uuid" }),
+        json!({ "conversation_id": 7 }),
+    ] {
+        ws.send(Message::text(
+            json!({ "type": "typing", "data": data }).to_string(),
+        ))
+        .await
+        .unwrap();
+    }
+    ws.send(Message::text(json!({ "type": "typing" }).to_string()))
+        .await
+        .unwrap();
+    let none = tokio::time::timeout(Duration::from_millis(600), seen.recv()).await;
+    assert!(none.is_err(), "aucune publication attendue, reçu {none:?}");
+    let conversation = Uuid::now_v7();
+    typing(&mut ws, conversation).await;
+    let got = tokio::time::timeout(Duration::from_secs(5), seen.recv())
+        .await
+        .expect("publication attendue")
+        .unwrap();
+    assert_eq!(got["conversation_id"], json!(conversation));
 }

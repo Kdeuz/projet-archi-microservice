@@ -652,7 +652,7 @@ async fn conversation_list_shows_peer_and_last_message(pool: PgPool) {
     assert_eq!(c["peer"]["user_id"], json!(b));
     assert_eq!(c["peer"]["username"], json!("bob"));
     assert_eq!(c["last_message"], last);
-    assert!(c.get("read_markers").is_none());
+    assert_eq!(c["read_markers"], json!([]));
     let carol = core.user("carol").await;
     assert_eq!(
         core.get("/conversations", carol).await.body["conversations"],

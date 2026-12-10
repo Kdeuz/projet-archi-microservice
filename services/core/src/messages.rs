@@ -66,7 +66,7 @@ fn check_content(content: &str, max: usize) -> Result<(), Problem> {
 }
 
 /// Transaction d'écriture : verrou de paire (si l'autre existe), puis copie de l'acteur.
-async fn begin(
+pub(crate) async fn begin(
     state: &AppState,
     access: &Access,
 ) -> Result<Transaction<'static, Postgres>, Problem> {

@@ -23,6 +23,8 @@ use state::AppState;
 pub const PRESENCE_SUBJECT: &str = "gateway.presence.changed";
 /// Livraisons de `core` : `delivery.<user_id>` (ADR-0006, AD-30).
 pub const DELIVERY_SUBJECT: &str = "delivery.*";
+/// Saisie en cours, publiée sans vérifier la conversation (AD-32).
+pub const TYPING_SUBJECT: &str = "gateway.typing.started";
 /// Requête de présence de `core` (ADR-0006).
 pub const PRESENCE_QUERY_SUBJECT: &str = "rpc.gateway.presence.query";
 const RESUBSCRIBE: Duration = Duration::from_secs(5);

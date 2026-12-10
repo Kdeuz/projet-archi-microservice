@@ -1,4 +1,6 @@
-use core_service::{MIGRATOR, config::Config, presence, probe, profiles, router, state::AppState};
+use core_service::{
+    MIGRATOR, config::Config, presence, probe, profiles, router, signals, state::AppState,
+};
 use sqlx::postgres::PgPoolOptions;
 
 #[tokio::main]
@@ -50,6 +52,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         common::consumer::BACKOFF,
     ));
     tokio::spawn(presence::run_subscriber(
+        nats.clone(),
+        pool.clone(),
+        "core".to_owned(),
+    ));
+    tokio::spawn(signals::run_typing_subscriber(
         nats,
         pool.clone(),
         "core".to_owned(),

@@ -14,6 +14,7 @@ pub mod pairs;
 pub mod presence;
 pub mod probe;
 pub mod profiles;
+pub mod signals;
 pub mod state;
 
 use state::AppState;
@@ -34,6 +35,7 @@ pub fn router(state: AppState) -> Router {
         .merge(conversations::routes())
         .merge(messages::routes())
         .merge(probe::routes())
+        .merge(signals::routes())
         .fallback(|| async { Problem::new(ProblemCode::NotFound) })
         .with_state(state)
 }

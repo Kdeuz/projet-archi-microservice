@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use axum::extract::FromRef;
 use common::TokenVerifier;
@@ -11,6 +11,7 @@ pub struct AppState {
     pub registry: Arc<Registry>,
     pub nats: async_nats::Client,
     pub web_origin: Arc<str>,
+    pub typing_min_interval: Duration,
 }
 
 impl AppState {
@@ -24,6 +25,7 @@ impl AppState {
             registry,
             nats,
             web_origin: config.web_origin.as_str().into(),
+            typing_min_interval: config.typing_min_interval,
         })
     }
 }

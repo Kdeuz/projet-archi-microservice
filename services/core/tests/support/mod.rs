@@ -17,7 +17,7 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use common::consumer::{self, Envelope};
-use core_service::{config::Config, presence, profiles, router, state::AppState};
+use core_service::{config::Config, presence, profiles, router, signals, state::AppState};
 use ed25519_dalek::SigningKey;
 use futures_util::StreamExt;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
@@ -102,6 +102,7 @@ pub fn friendship(frame: &Value) -> (String, String, Uuid) {
 
 pub struct Core {
     pub subscriber: tokio::task::JoinHandle<()>,
+    pub typing_subscriber: tokio::task::JoinHandle<()>,
     pub app: Router,
     pub pool: PgPool,
     pub nats: async_nats::Client,
@@ -111,6 +112,7 @@ impl Drop for Core {
     /// La tâche garde un `PgPool` : sans arrêt, la base du test ne se supprime qu'après un délai.
     fn drop(&mut self) {
         self.subscriber.abort();
+        self.typing_subscriber.abort();
     }
 }
 
@@ -135,8 +137,14 @@ impl Core {
             pool.clone(),
             format!("test-{}", Uuid::now_v7()),
         ));
+        let typing_subscriber = tokio::spawn(signals::run_typing_subscriber(
+            nats.clone(),
+            pool.clone(),
+            format!("test-{}", Uuid::now_v7()),
+        ));
         Self {
             subscriber,
+            typing_subscriber,
             app: router(state),
             pool,
             nats,

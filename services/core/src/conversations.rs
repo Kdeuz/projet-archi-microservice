@@ -43,6 +43,11 @@ impl Access {
     /// `raw` : l'identifiant du chemin. Illisible, inconnu ou hors participation : `404`.
     pub async fn load(pool: &PgPool, raw: &str, me: Uuid) -> Result<Self, Problem> {
         let conversation_id: Uuid = raw.parse().map_err(|_| not_found())?;
+        Self::of(pool, conversation_id, me).await
+    }
+
+    /// Comme `load`, pour un identifiant déjà lu (signaux reçus de NATS).
+    pub async fn of(pool: &PgPool, conversation_id: Uuid, me: Uuid) -> Result<Self, Problem> {
         let row =
             sqlx::query("SELECT user_low, user_high FROM dm_pairs WHERE conversation_id = $1")
                 .bind(conversation_id)
@@ -182,7 +187,9 @@ async fn list_conversations(
     let rows = sqlx::query(
         "SELECT c.id, c.seq, \
                 CASE WHEN d.user_low = $1 THEN d.user_high ELSE d.user_low END AS peer_id, \
-                p.username, p.avatar_file_id \
+                p.username, p.avatar_file_id, \
+                EXISTS (SELECT 1 FROM friendships f WHERE f.user_low = d.user_low \
+                        AND f.user_high = d.user_high AND f.status = 'accepted') AS accepted \
          FROM dm_pairs d JOIN conversations c ON c.id = d.conversation_id \
          LEFT JOIN profile_copies p ON p.user_id = \
              CASE WHEN d.user_low = $1 THEN d.user_high ELSE d.user_low END \
@@ -208,11 +215,36 @@ async fn list_conversations(
         .iter()
         .map(|m| (m.get::<Uuid, _>("conversation_id"), message_json(m)))
         .collect();
+    // Positions de lecture : la sienne, et celle de l'autre seulement avec une amitié acceptée.
+    let marker_rows = sqlx::query(
+        "SELECT conversation_id, user_id, last_read_seq FROM read_markers \
+         WHERE conversation_id = ANY($1) ORDER BY conversation_id, user_id",
+    )
+    .bind(&ids)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(internal)?;
+    let mut markers_by_conversation: std::collections::HashMap<Uuid, Vec<(Uuid, i64)>> =
+        std::collections::HashMap::new();
+    for m in &marker_rows {
+        markers_by_conversation
+            .entry(m.get("conversation_id"))
+            .or_default()
+            .push((m.get("user_id"), m.get("last_read_seq")));
+    }
     let mut conversations = Vec::with_capacity(rows.len());
     for r in &rows {
         let id: Uuid = r.get("id");
         let peer_id: Option<Uuid> = r.get("peer_id");
         let last = last_by_conversation.get(&id).cloned();
+        let accepted: bool = r.get("accepted");
+        let read_markers: Vec<Value> = markers_by_conversation
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .filter(|(user, _)| *user == me || (accepted && Some(*user) == peer_id))
+            .map(|(user, seq)| json!({ "user_id": user, "last_read_seq": seq }))
+            .collect();
         conversations.push(json!({
             "conversation_id": id,
             "kind": "dm",
@@ -223,6 +255,7 @@ async fn list_conversations(
                 "avatar_file_id": r.get::<Option<Uuid>, _>("avatar_file_id"),
             },
             "last_message": last,
+            "read_markers": read_markers,
         }));
     }
     Ok(Json(json!({ "conversations": conversations })))

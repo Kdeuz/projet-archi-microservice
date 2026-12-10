@@ -301,6 +301,14 @@ pub fn status_of(error: WsError) -> u16 {
     }
 }
 
+pub async fn typing(ws: &mut Ws, conversation_id: impl serde::Serialize) {
+    ws.send(Message::text(
+        json!({ "type": "typing", "data": { "conversation_id": conversation_id } }).to_string(),
+    ))
+    .await
+    .unwrap();
+}
+
 pub async fn activity(ws: &mut Ws) {
     ws.send(Message::text(
         json!({ "type": "activity", "data": {} }).to_string(),

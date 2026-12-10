@@ -42,6 +42,7 @@ struct CheckReply {
 struct ClientFrame {
     #[serde(rename = "type")]
     kind: String,
+    data: Option<serde_json::Value>,
 }
 
 /// `GET /ws` : `403` si `Origin` diffère de `web`, `401` si le jeton manque ou est invalide. Un
@@ -152,6 +153,7 @@ async fn serve(
     user: Uuid,
     conn_id: Uuid,
 ) {
+    let mut last_typing: Option<Instant> = None;
     loop {
         tokio::select! {
             out = rx.recv() => match out {
@@ -169,13 +171,49 @@ async fn serve(
             incoming = socket.recv() => match incoming {
                 Some(Ok(Message::Text(text))) => {
                     // Trame inconnue ou mal formée : ignorée.
-                    if serde_json::from_str::<ClientFrame>(&text).is_ok_and(|f| f.kind == "activity") {
-                        state.registry.activity(user, conn_id, Instant::now());
+                    if let Ok(frame) = serde_json::from_str::<ClientFrame>(&text) {
+                        match frame.kind.as_str() {
+                            "activity" => state.registry.activity(user, conn_id, Instant::now()),
+                            "typing" => typing(state, user, frame.data, &mut last_typing).await,
+                            _ => {}
+                        }
                     }
                 }
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
                 Some(Ok(_)) => {}
             },
         }
+    }
+}
+
+/// Trame `typing` : publie `gateway.typing.started` sans vérifier la conversation (AD-32). Un
+/// `conversation_id` absent ou invalide, ou une trame trop proche de la dernière publiée, est
+/// ignoré ; seule une trame retenue avance le délai.
+async fn typing(
+    state: &AppState,
+    user: Uuid,
+    data: Option<serde_json::Value>,
+    last_typing: &mut Option<Instant>,
+) {
+    let Some(conversation_id) = data
+        .as_ref()
+        .and_then(|d| d.get("conversation_id"))
+        .and_then(|v| v.as_str())
+        .and_then(|v| v.parse::<Uuid>().ok())
+    else {
+        return;
+    };
+    let now = Instant::now();
+    if last_typing.is_some_and(|t| now.duration_since(t) < state.typing_min_interval) {
+        return;
+    }
+    *last_typing = Some(now);
+    let body = json!({ "user_id": user, "conversation_id": conversation_id });
+    if let Err(error) = state
+        .nats
+        .publish(crate::TYPING_SUBJECT, body.to_string().into())
+        .await
+    {
+        tracing::warn!(%error, "gateway.typing.started non publié");
     }
 }
