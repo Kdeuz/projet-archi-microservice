@@ -1,10 +1,10 @@
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use axum::extract::FromRef;
 use common::TokenVerifier;
 use sqlx::PgPool;
 
-use crate::config::Config;
+use crate::{config::Config, probe::Limiter};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -12,6 +12,9 @@ pub struct AppState {
     pub verifier: TokenVerifier,
     pub nats: async_nats::Client,
     pub presence_timeout: Duration,
+    pub config: Arc<Config>,
+    /// Un lot de latence par utilisateur et par fenêtre ; en mémoire, une instance de `core` (AD-25).
+    pub latency_limiter: Arc<Limiter>,
 }
 
 impl AppState {
@@ -21,6 +24,8 @@ impl AppState {
             verifier: TokenVerifier::from_env_value(&config.identity_jwt_public_keys)?,
             nats,
             presence_timeout: config.presence_query_timeout,
+            config: Arc::new(config.clone()),
+            latency_limiter: Arc::new(Limiter::new(config.latency_batch_interval)),
         })
     }
 }

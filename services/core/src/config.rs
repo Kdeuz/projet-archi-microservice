@@ -13,6 +13,16 @@ pub struct Config {
     pub outbox_published_retention: Duration,
     /// Attente de la réponse à `rpc.gateway.presence.query`.
     pub presence_query_timeout: Duration,
+    /// Longueur maximale d'un message, en valeurs scalaires Unicode.
+    pub message_max_chars: usize,
+    pub history_page_default: i64,
+    pub history_page_max: i64,
+    /// Plus de messages changés que cette borne : `/changes` répond `reset: true`.
+    pub changes_reset_after: i64,
+    pub latency_batch_max: usize,
+    pub latency_batch_interval: Duration,
+    pub latency_sample_retention: Duration,
+    pub purge_interval: Duration,
 }
 
 impl Config {
@@ -46,6 +56,20 @@ impl Config {
                 "PRESENCE_QUERY_TIMEOUT_MS",
                 500,
             )?),
+            message_max_chars: number("MESSAGE_MAX_CHARS", 2000)? as usize,
+            history_page_default: number("HISTORY_PAGE_DEFAULT", 50)? as i64,
+            history_page_max: number("HISTORY_PAGE_MAX", 100)? as i64,
+            changes_reset_after: number("CHANGES_RESET_AFTER", 500)? as i64,
+            latency_batch_max: number("LATENCY_BATCH_MAX", 50)? as usize,
+            latency_batch_interval: Duration::from_secs(number(
+                "LATENCY_BATCH_INTERVAL_SECONDS",
+                60,
+            )?),
+            latency_sample_retention: Duration::from_secs(number(
+                "LATENCY_SAMPLE_RETENTION_SECONDS",
+                30 * 24 * 3600,
+            )?),
+            purge_interval: Duration::from_secs(number("PURGE_INTERVAL_SECONDS", 3600)?),
         })
     }
 }

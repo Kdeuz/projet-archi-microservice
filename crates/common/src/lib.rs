@@ -13,4 +13,4 @@ pub mod ticket;
 
 pub use auth::{AuthUser, Claims, TokenVerifier};
 pub use error::{Problem, ProblemCode};
-pub use json::ApiJson;
+pub use json::{ApiJson, ApiQuery};

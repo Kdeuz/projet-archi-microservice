@@ -1,0 +1,367 @@
+//! Messages d'un MP : envoi, édition, suppression, historique, rattrapage (AD-29 à AD-31, AD-36).
+//! Toute écriture prend le verrou de la paire, puis la copie de l'acteur, puis applique les
+//! règles ; `seq` ne bouge que par `UPDATE conversations … RETURNING seq` dans cette transaction.
+//! Les trames partent après le commit.
+
+use axum::{
+    Json, Router,
+    body::Bytes,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, patch},
+};
+use common::{ApiQuery, AuthUser, Problem, ProblemCode};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use sqlx::{PgConnection, Postgres, Row, Transaction};
+use uuid::Uuid;
+
+use crate::{
+    conversations::{Access, friends, internal, message_columns, message_json, not_found},
+    delivery::Deliveries,
+    profiles,
+    state::AppState,
+};
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/conversations/{conversation_id}/messages",
+            get(history).post(send),
+        )
+        .route("/conversations/{conversation_id}/changes", get(changes))
+        .route(
+            "/conversations/{conversation_id}/messages/{message_id}",
+            patch(edit).delete(delete),
+        )
+}
+
+fn validation(field: &str) -> Problem {
+    Problem::new(ProblemCode::ValidationFailed).with_field_error(field, "invalid")
+}
+
+fn parse_body<T: DeserializeOwned>(bytes: &Bytes) -> Result<T, Problem> {
+    serde_json::from_slice(bytes).map_err(|_| validation("body"))
+}
+
+#[derive(Deserialize)]
+struct Content {
+    content: String,
+}
+
+/// Contenu non vide après `trim`, d'au plus `max` valeurs scalaires Unicode.
+fn check_content(content: &str, max: usize) -> Result<(), Problem> {
+    // PostgreSQL refuse U+0000 dans `text`.
+    if content.contains('\0') {
+        return Err(validation("content"));
+    }
+    if content.trim().is_empty() {
+        return Err(Problem::new(ProblemCode::MessageEmpty));
+    }
+    if content.chars().count() > max {
+        return Err(Problem::new(ProblemCode::MessageTooLong));
+    }
+    Ok(())
+}
+
+/// Transaction d'écriture : verrou de paire (si l'autre existe), puis copie de l'acteur.
+async fn begin(
+    state: &AppState,
+    access: &Access,
+) -> Result<Transaction<'static, Postgres>, Problem> {
+    let mut tx = state.pool.begin().await.map_err(internal)?;
+    if let Some(pair) = access.pair() {
+        pair.lock(&mut tx).await?;
+    }
+    profiles::lock_actor(&mut tx, access.me).await?;
+    Ok(tx)
+}
+
+/// Amitié acceptée requise (AD-31) : sans autre participant, jamais.
+async fn require_friends(tx: &mut PgConnection, access: &Access) -> Result<(), Problem> {
+    match access.pair() {
+        Some(pair) if friends(tx, pair).await? => Ok(()),
+        _ => Err(Problem::new(ProblemCode::DmRefused)),
+    }
+}
+
+async fn bump_seq(tx: &mut PgConnection, conversation_id: Uuid) -> Result<i64, Problem> {
+    sqlx::query_scalar("UPDATE conversations SET seq = seq + 1 WHERE id = $1 RETURNING seq")
+        .bind(conversation_id)
+        .fetch_one(tx)
+        .await
+        .map_err(internal)
+}
+
+async fn fetch_message(tx: &mut PgConnection, id: Uuid) -> Result<Value, Problem> {
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {} FROM messages m WHERE m.id = $1",
+        message_columns("m")
+    )))
+    .bind(id)
+    .fetch_one(tx)
+    .await
+    .map_err(internal)?;
+    Ok(message_json(&row))
+}
+
+/// `kind` (`message.created` ou `message.updated`) aux deux participants, après le commit.
+async fn publish(state: &AppState, access: &Access, kind: &str, seq: i64, message: &Value) {
+    let mut deliveries = Deliveries::default();
+    for user in std::iter::once(access.me).chain(access.other) {
+        deliveries.push(
+            user,
+            kind,
+            json!({ "conversation_id": access.conversation_id, "seq": seq, "message": message }),
+        );
+    }
+    deliveries.publish(&state.nats).await;
+}
+
+/// `POST /conversations/{id}/messages`.
+async fn send(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(conversation_id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, Problem> {
+    let access = Access::load(&state.pool, &conversation_id, auth.user_id).await?;
+    let key: Uuid = headers
+        .get("idempotency-key")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse().ok())
+        .ok_or_else(|| Problem::new(ProblemCode::IdempotencyKeyRequired))?;
+    let Content { content } = parse_body(&body)?;
+    let mut tx = begin(&state, &access).await?;
+    // AD-36 : la clé se cherche sous le verrou de paire, avant toute autre règle.
+    let existing: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM messages WHERE conversation_id = $1 AND author_id = $2 AND idempotency_key = $3",
+    )
+    .bind(access.conversation_id)
+    .bind(access.me)
+    .bind(key)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(internal)?;
+    if let Some(id) = existing {
+        let message = fetch_message(&mut tx, id).await?;
+        tx.commit().await.map_err(internal)?;
+        return Ok((StatusCode::CREATED, Json(message)).into_response());
+    }
+    check_content(&content, state.config.message_max_chars)?;
+    require_friends(&mut tx, &access).await?;
+    let seq = bump_seq(&mut tx, access.conversation_id).await?;
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO messages (id, conversation_id, seq, last_change_seq, author_id, state, content, idempotency_key) \
+         VALUES ($1, $2, $3, $3, $4, 'sent', $5, $6)",
+    )
+    .bind(id)
+    .bind(access.conversation_id)
+    .bind(seq)
+    .bind(access.me)
+    .bind(&content)
+    .bind(key)
+    .execute(&mut *tx)
+    .await
+    .map_err(internal)?;
+    let message = fetch_message(&mut tx, id).await?;
+    tx.commit().await.map_err(internal)?;
+    publish(&state, &access, "message.created", seq, &message).await;
+    Ok((StatusCode::CREATED, Json(message)).into_response())
+}
+
+/// Message de la conversation verrouillé : `(auteur, état)`. Absent ou ailleurs : `404`.
+async fn lock_message(
+    tx: &mut PgConnection,
+    access: &Access,
+    raw_id: &str,
+) -> Result<(Uuid, Option<Uuid>, String), Problem> {
+    let id: Uuid = raw_id.parse().map_err(|_| not_found())?;
+    let row = sqlx::query(
+        "SELECT author_id, state FROM messages WHERE id = $1 AND conversation_id = $2 FOR UPDATE",
+    )
+    .bind(id)
+    .bind(access.conversation_id)
+    .fetch_optional(tx)
+    .await
+    .map_err(internal)?
+    .ok_or_else(not_found)?;
+    Ok((id, row.get("author_id"), row.get("state")))
+}
+
+/// `PATCH /conversations/{id}/messages/{message_id}`.
+async fn edit(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((conversation_id, message_id)): Path<(String, String)>,
+    body: Bytes,
+) -> Result<Json<Value>, Problem> {
+    let access = Access::load(&state.pool, &conversation_id, auth.user_id).await?;
+    let mut tx = begin(&state, &access).await?;
+    let (id, author, message_state) = lock_message(&mut tx, &access, &message_id).await?;
+    if author != Some(access.me) {
+        return Err(Problem::new(ProblemCode::NotAuthor));
+    }
+    if message_state == "deleted" {
+        return Err(Problem::new(ProblemCode::MessageDeleted));
+    }
+    let Content { content } = parse_body(&body)?;
+    check_content(&content, state.config.message_max_chars)?;
+    require_friends(&mut tx, &access).await?;
+    let seq = bump_seq(&mut tx, access.conversation_id).await?;
+    sqlx::query(
+        "UPDATE messages SET content = $2, state = 'edited', edited_at = now(), last_change_seq = $3 \
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(&content)
+    .bind(seq)
+    .execute(&mut *tx)
+    .await
+    .map_err(internal)?;
+    let message = fetch_message(&mut tx, id).await?;
+    tx.commit().await.map_err(internal)?;
+    publish(&state, &access, "message.updated", seq, &message).await;
+    Ok(Json(message))
+}
+
+/// `DELETE /conversations/{id}/messages/{message_id}` : sans contrôle d'amitié.
+async fn delete(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((conversation_id, message_id)): Path<(String, String)>,
+) -> Result<StatusCode, Problem> {
+    let access = Access::load(&state.pool, &conversation_id, auth.user_id).await?;
+    let mut tx = begin(&state, &access).await?;
+    let (id, author, message_state) = lock_message(&mut tx, &access, &message_id).await?;
+    if author != Some(access.me) {
+        return Err(Problem::new(ProblemCode::NotAuthor));
+    }
+    if message_state == "deleted" {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    let seq = bump_seq(&mut tx, access.conversation_id).await?;
+    sqlx::query(
+        "UPDATE messages SET content = NULL, state = 'deleted', deleted_at = now(), last_change_seq = $2 \
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(seq)
+    .execute(&mut *tx)
+    .await
+    .map_err(internal)?;
+    let message = fetch_message(&mut tx, id).await?;
+    tx.commit().await.map_err(internal)?;
+    publish(&state, &access, "message.updated", seq, &message).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct HistoryQuery {
+    before_seq: Option<String>,
+    limit: Option<String>,
+}
+
+/// Entier lu dans la query ; absent : `None`, illisible : `422`.
+fn int_param(raw: &Option<String>, field: &str) -> Result<Option<i64>, Problem> {
+    raw.as_deref()
+        .map(|v| v.parse::<i64>().map_err(|_| validation(field)))
+        .transpose()
+}
+
+/// Lecture cohérente : `seq` et messages d'une même vue `REPEATABLE READ`.
+async fn snapshot(state: &AppState) -> Result<Transaction<'static, Postgres>, Problem> {
+    let mut tx = state.pool.begin().await.map_err(internal)?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    Ok(tx)
+}
+
+async fn current_seq(tx: &mut PgConnection, conversation_id: Uuid) -> Result<i64, Problem> {
+    sqlx::query_scalar("SELECT seq FROM conversations WHERE id = $1")
+        .bind(conversation_id)
+        .fetch_one(tx)
+        .await
+        .map_err(internal)
+}
+
+/// `GET /conversations/{id}/messages`.
+async fn history(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(conversation_id): Path<String>,
+    ApiQuery(query): ApiQuery<HistoryQuery>,
+) -> Result<Json<Value>, Problem> {
+    let access = Access::load(&state.pool, &conversation_id, auth.user_id).await?;
+    let before = int_param(&query.before_seq, "before_seq")?;
+    let limit = int_param(&query.limit, "limit")?.unwrap_or(state.config.history_page_default);
+    if !(1..=state.config.history_page_max).contains(&limit) {
+        return Err(validation("limit"));
+    }
+    let mut tx = snapshot(&state).await?;
+    let seq = current_seq(&mut tx, access.conversation_id).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {} FROM messages m \
+         WHERE m.conversation_id = $1 AND ($2::bigint IS NULL OR m.seq < $2) \
+         ORDER BY m.seq DESC LIMIT $3",
+        message_columns("m")
+    )))
+    .bind(access.conversation_id)
+    .bind(before)
+    .bind(limit)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(internal)?;
+    tx.commit().await.map_err(internal)?;
+    let messages: Vec<Value> = rows.iter().map(message_json).collect();
+    Ok(Json(json!({ "messages": messages, "seq": seq })))
+}
+
+#[derive(Deserialize)]
+struct ChangesQuery {
+    after_seq: Option<String>,
+}
+
+/// `GET /conversations/{id}/changes`.
+async fn changes(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(conversation_id): Path<String>,
+    ApiQuery(query): ApiQuery<ChangesQuery>,
+) -> Result<Json<Value>, Problem> {
+    let access = Access::load(&state.pool, &conversation_id, auth.user_id).await?;
+    let after = int_param(&query.after_seq, "after_seq")?
+        .filter(|n| *n >= 0)
+        .ok_or_else(|| validation("after_seq"))?;
+    let reset_after = state.config.changes_reset_after;
+    let mut tx = snapshot(&state).await?;
+    let seq = current_seq(&mut tx, access.conversation_id).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {} FROM messages m \
+         WHERE m.conversation_id = $1 AND m.last_change_seq > $2 AND m.last_change_seq <= $3 \
+         ORDER BY m.seq LIMIT $4",
+        message_columns("m")
+    )))
+    .bind(access.conversation_id)
+    .bind(after)
+    .bind(seq)
+    .bind(reset_after + 1)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(internal)?;
+    tx.commit().await.map_err(internal)?;
+    let reset = rows.len() as i64 > reset_after;
+    let messages: Vec<Value> = if reset {
+        vec![]
+    } else {
+        rows.iter().map(message_json).collect()
+    };
+    Ok(Json(
+        json!({ "seq": seq, "reset": reset, "messages": messages }),
+    ))
+}

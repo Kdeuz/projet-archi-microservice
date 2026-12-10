@@ -1,4 +1,4 @@
-use core_service::{MIGRATOR, config::Config, presence, profiles, router, state::AppState};
+use core_service::{MIGRATOR, config::Config, presence, probe, profiles, router, state::AppState};
 use sqlx::postgres::PgPoolOptions;
 
 #[tokio::main]
@@ -49,7 +49,16 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         profiles::Handler,
         common::consumer::BACKOFF,
     ));
-    tokio::spawn(presence::run_subscriber(nats, pool, "core".to_owned()));
+    tokio::spawn(presence::run_subscriber(
+        nats,
+        pool.clone(),
+        "core".to_owned(),
+    ));
+    tokio::spawn(probe::run_purge_worker(
+        pool,
+        state.config.clone(),
+        state.latency_limiter.clone(),
+    ));
 
     let listener = tokio::net::TcpListener::bind(&config.bind_addr).await?;
     tracing::info!(addr = %config.bind_addr, "core à l'écoute");

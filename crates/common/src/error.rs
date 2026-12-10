@@ -32,6 +32,11 @@ pub enum ProblemCode {
     AlreadyFriends,
     RequestPending,
     CannotTargetSelf,
+    NotAuthor,
+    MessageDeleted,
+    MessageTooLong,
+    MessageEmpty,
+    IdempotencyKeyRequired,
 }
 
 impl ProblemCode {
@@ -60,6 +65,11 @@ impl ProblemCode {
             Self::AlreadyFriends => "already_friends",
             Self::RequestPending => "request_pending",
             Self::CannotTargetSelf => "cannot_target_self",
+            Self::NotAuthor => "not_author",
+            Self::MessageDeleted => "message_deleted",
+            Self::MessageTooLong => "message_too_long",
+            Self::MessageEmpty => "message_empty",
+            Self::IdempotencyKeyRequired => "idempotency_key_required",
         }
     }
 
@@ -68,19 +78,24 @@ impl ProblemCode {
             Self::ValidationFailed
             | Self::InvalidUsername
             | Self::InvalidPassword
-            | Self::CannotTargetSelf => StatusCode::UNPROCESSABLE_ENTITY,
+            | Self::CannotTargetSelf
+            | Self::MessageTooLong
+            | Self::MessageEmpty => StatusCode::UNPROCESSABLE_ENTITY,
             Self::UsernameTaken
             | Self::EmailTaken
             | Self::ExportNotReady
             | Self::AlreadyFriends
-            | Self::RequestPending => StatusCode::CONFLICT,
+            | Self::RequestPending
+            | Self::MessageDeleted => StatusCode::CONFLICT,
             Self::InvalidCredentials | Self::Unauthenticated => StatusCode::UNAUTHORIZED,
             Self::AccountUnverified
             | Self::PasswordIncorrect
             | Self::TicketInvalid
             | Self::Forbidden
             | Self::DmRefused
-            | Self::FriendRequestRefused => StatusCode::FORBIDDEN,
+            | Self::FriendRequestRefused
+            | Self::NotAuthor => StatusCode::FORBIDDEN,
+            Self::IdempotencyKeyRequired => StatusCode::BAD_REQUEST,
             Self::LinkInvalid | Self::ExportUnavailable => StatusCode::GONE,
             Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
             Self::FileTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
@@ -114,6 +129,11 @@ impl ProblemCode {
             Self::AlreadyFriends => "Already friends",
             Self::RequestPending => "Request pending",
             Self::CannotTargetSelf => "Cannot target self",
+            Self::NotAuthor => "Not author",
+            Self::MessageDeleted => "Message deleted",
+            Self::MessageTooLong => "Message too long",
+            Self::MessageEmpty => "Message empty",
+            Self::IdempotencyKeyRequired => "Idempotency key required",
         }
     }
 }

@@ -1,4 +1,4 @@
-//! Service `core` : amis, blocage, MP (stories suivantes), flux `CORE`. La bibliothèque s'appelle
+//! Service `core` : amis, blocage, MP, flux `CORE`. La bibliothèque s'appelle
 //! `core_service` : une lib `core` masquerait le `core` de Rust.
 
 use axum::{Router, routing::get};
@@ -6,10 +6,13 @@ use common::{Problem, ProblemCode};
 
 pub mod blocks;
 pub mod config;
+pub mod conversations;
 pub mod delivery;
 pub mod friends;
+pub mod messages;
 pub mod pairs;
 pub mod presence;
+pub mod probe;
 pub mod profiles;
 pub mod state;
 
@@ -28,6 +31,9 @@ pub fn router(state: AppState) -> Router {
         .route("/health", get(|| async {}))
         .merge(friends::routes())
         .merge(blocks::routes())
+        .merge(conversations::routes())
+        .merge(messages::routes())
+        .merge(probe::routes())
         .fallback(|| async { Problem::new(ProblemCode::NotFound) })
         .with_state(state)
 }

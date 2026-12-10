@@ -6,7 +6,7 @@ publish.workspace = true
 
 [dependencies]
 async-nats.workspace = true
-axum = { workspace = true, features = ["json"] }
+axum = { workspace = true, features = ["json", "query"] }
 base64.workspace = true
 csv.workspace = true
 futures-util.workspace = true
