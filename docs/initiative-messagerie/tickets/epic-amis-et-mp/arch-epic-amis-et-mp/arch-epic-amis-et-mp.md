@@ -370,6 +370,7 @@ Le client affiche « Utilisateur supprimé » pour un `author_id` nul. Aucune li
 - **Rule:** sur `identity.user.deleted`, `core` met `author_id` à `null` sur les messages du compte et garde leur contenu.
 - **Rule:** `core` supprime amitiés, blocages et positions de lecture du compte, et met sa colonne de `dm_pairs` à `null`.
 - **Rule:** le consommateur prend `profile_copies` du compte en `FOR UPDATE`, puis pose `deleted_at`. Chaque écriture de `core` prend `profile_copies` de l'acteur en `FOR SHARE` et refuse un acteur dont `deleted_at` est posé. Une ligne absente se crée vide par `INSERT … ON CONFLICT DO NOTHING`.
+- **Rule:** depuis E03, le consommateur verrouille d'abord les espaces du compte, puis `profile_copies` du compte (AD-39 de l'[arch-epic de E03](../../epic-groupes-prives/arch-epic-groupes-prives/arch-epic-groupes-prives.md)).
 - **Rule:** chaque epic qui ajoute une table liée à un utilisateur l'ajoute à ce consommateur, avec la même règle : contenu gardé, auteur nul.
 - **Why:** OQ-8 tranché dans le ticket : messages lisibles, auteur non identifiable. Applique AD-11 aux messages.
 
@@ -390,6 +391,7 @@ Le client affiche « Utilisateur supprimé » pour un `author_id` nul. Aucune li
 - **Prevents:** un message doublé par une reprise du client.
 - **Rule:** `POST /conversations/{id}/messages` exige l'en-tête `Idempotency-Key`, un UUID. Un index unique sur `(conversation_id, author_id, idempotency_key)` refuse le doublon.
 - **Rule:** `core` cherche la clé sous le verrou de la paire, avant toute autre vérification. Une clé déjà vue rend `201` avec le message existant, sans nouveau `seq` ni nouvelle livraison. Le contenu du rejeu n'est pas comparé.
+- **Rule:** dans un groupe, sans verrou de paire, `core` cherche la clé sous le verrou d'espace, juste après le contrôle d'appartenance (AD-39 de l'[arch-epic de E03](../../epic-groupes-prives/arch-epic-groupes-prives/arch-epic-groupes-prives.md)).
 - **Rule:** E10 étend la clé aux messages de webhook, dont `author_id` est nul.
 
 **Vérification contre OKR et invariants.**

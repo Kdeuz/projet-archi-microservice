@@ -1,0 +1,129 @@
+# Contracts owned by epic E03 (private groups).
+# Companion of arch-epic-groupes-prives.md. Extends the E02 contract
+# (../../epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml) and the E01 contract
+# (../../epic-comptes-et-profils/arch-epic-comptes-et-profils/contract.yaml):
+# envelope, streams, access token, media ticket, error format, message routes and client rules are defined there.
+# Field names are snake_case, dates are RFC 3339 UTC, ids are UUIDv7.
+version: 1
+status: final
+
+errors:                          # added to ProblemCode in crates/common
+  codes:
+    permission_denied: 403       # actor is a member but lacks the right (E03: not the group admin; E05 reuses it for permissions)
+    member_add_refused: 403      # added user is not an accepted friend of the actor; same answer when a block ended the friendship (AD-31)
+    already_member: 409
+    space_full: 409              # group already has group_max_members members
+    message_removed: 409         # edit or delete of a removed message
+    # message_deleted (409) comes from the E02 contract: removal of a message its author already deleted
+    # not_found (404): also for a space or conversation the caller is not a member of, checked before any other rule (INV-2)
+    # validation_failed (422), cannot_target_self (422) and rate_limited (429) come from earlier contracts
+
+limits:                          # configuration defaults, environment variables
+  group_max_members: 10          # admin included; product owner 2026-12-11
+  group_min_initial_members: 1   # friends added at creation, creator excluded
+  space_name: { min: 1, max: 100 }        # Unicode scalar values, trimmed
+  nickname: { min: 1, max: 32 }           # Unicode scalar values, trimmed, no control characters, not unique
+  space_icon_max_bytes: 2097152
+  space_background_max_bytes: 5242880
+  space_image_types: [image/jpeg, image/png]
+
+http:
+  core:                          # prefix /api/core; every route needs the access token
+    - { method: POST, path: /groups, body: { member_ids: "[uuid], 1 to 9, accepted friends of the caller", name: "string | null" },
+        responses: { 201: space, 403: member_add_refused, 422: [cannot_target_self, validation_failed] } }
+    - { method: PATCH, path: "/groups/{space_id}", body: { add_policy: add_policy },
+        responses: { 200: space, 403: permission_denied, 404: not_found } }                     # admin only
+    - { method: PUT, path: "/groups/{space_id}/admin", body: { user_id: uuid },
+        responses: { 200: space, 403: permission_denied, 404: "not_found, also when user_id is not a member" } }   # admin only; audit admin.transferred
+    - { method: GET, path: /spaces,
+        responses: { 200: { spaces: [space] } } }                                               # spaces of the caller
+    - { method: GET, path: "/spaces/{space_id}",
+        responses: { 200: space, 404: not_found } }
+    - { method: PATCH, path: "/spaces/{space_id}", body: { name: "string | null, optional", icon_file_id: "uuid | null, optional", background_file_id: "uuid | null, optional" },   # core trusts the file_id: it cannot read media; /space-images serves only space purposes
+        responses: { 200: space, 403: permission_denied, 404: not_found, 422: validation_failed } }   # group: admin only; a replaced or cleared file is released
+    - { method: POST, path: "/spaces/{space_id}/image-upload-tickets", body: { slot: image_slot },
+        responses: { 201: { ticket: string, upload_url: "/api/media/files?ticket=...", expires_at: datetime }, 403: permission_denied, 404: not_found } }
+    - { method: GET, path: "/spaces/{space_id}/members",
+        responses: { 200: { members: [member] }, 404: not_found } }
+    - { method: POST, path: "/spaces/{space_id}/members", body: { user_id: uuid },
+        responses: { 201: member, 403: [permission_denied, member_add_refused], 404: not_found, 409: [already_member, space_full], 422: cannot_target_self } }
+    - { method: DELETE, path: "/spaces/{space_id}/members/{user_id}",
+        responses: { 204: "member excluded; audit member.excluded", 403: permission_denied, 404: "not_found, also when user_id is not a member", 422: "cannot_target_self: use /members/me" } }   # group: admin only
+    - { method: DELETE, path: "/spaces/{space_id}/members/me", query: { successor_id: "uuid, optional, admin only" },
+        responses: { 204: "left; the last member leaving deletes the group", 404: not_found, 422: "validation_failed: successor_id not a member" } }
+    - { method: PUT, path: "/spaces/{space_id}/members/{user_id}/nickname", body: { nickname: "string | null (null: back to username)" },
+        responses: { 200: member, 403: permission_denied, 404: not_found, 422: validation_failed } }   # self, or group admin for any member
+    - { method: POST, path: "/conversations/{conversation_id}/messages/{message_id}/removal",
+        responses: { 204: "content erased (INV-7), state removed, audit message.removed; idempotent", 403: permission_denied, 404: not_found, 409: "message_deleted: the author already deleted it" } }   # group admin only
+  changed_by_e03:                # E02 routes, new behavior for kind = group
+    - "GET /conversations: summaries of kind group carry space_id and no peer; read_markers of every member"
+    - "POST, PATCH, DELETE /conversations/{id}/messages...: access by membership; no friendship rule in a group"
+    - "PATCH and DELETE of a removed message: 409 message_removed"
+    - "PUT /conversations/{id}/read-marker: delivered to every member"
+  media:                         # prefix /api/media
+    - { method: GET, path: "/space-images/{file_id}", auth: access_token,
+        responses: { 200: "image bytes, Cache-Control: private, max-age=86400, immutable", 404: "not_found, also for any purpose other than space_icon or space_background" } }
+
+types:
+  space:
+    space_id: uuid
+    kind: space_kind
+    name: "string | null"        # null: the client shows member usernames
+    icon_file_id: "uuid | null"
+    background_file_id: "uuid | null"
+    conversation_id: uuid        # group: its only conversation
+    member_count: int
+    group: { admin_id: uuid, add_policy: add_policy }   # kind group only
+  member:
+    space_id: uuid
+    user_id: uuid
+    username: "string | null"    # from profile_copies
+    avatar_file_id: "uuid | null"
+    nickname: "string | null"
+    is_admin: bool
+    joined_at: datetime
+    presence: "presence_status | null"   # GET /members only, via rpc.gateway.presence.query; null on timeout
+  conversation_summary_group:    # E02 conversation_summary, kind group
+    conversation_id: uuid
+    kind: group
+    space_id: uuid
+    seq: int
+    last_message: "message | null"
+    read_markers: "[{ user_id: uuid, last_read_seq: int }], every current member"
+
+enums:
+  space_kind: [group]            # E04 adds server
+  add_policy: [admin_only, all_members]
+  image_slot: [icon, background]
+  conversation_kind: [dm, group] # E04 adds channel
+  message_state: [sent, edited, deleted, removed]   # E04, E05 add pending, in_review
+  file_purpose: [avatar, export, space_icon, space_background]
+  audit_action: [message.removed, member.excluded, admin.transferred]   # E05, E09 add theirs
+
+media_ticket:                    # extends the E01 media_ticket
+  issuers:
+    identity: { purposes: [avatar] }
+    core: { purposes: [space_icon, space_background] }   # media refuses any other purpose from core
+  upload_core: { act: upload, purpose: "space_icon | space_background", owner_id: "space_id", max_bytes: int, types: [string] }
+  signing_key_env: CORE_MEDIA_TICKET_PRIVATE_KEY   # its public key joins MEDIA_TICKET_PUBLIC_KEYS under its own kid
+
+jetstream:
+  durable_consumers:
+    media: { add_streams: [CORE], add_filter: ["core.file.released"] }
+
+events:
+  core.file.released: { file_id: uuid, owner_id: "uuid (space_id)" }   # media deletes only if purpose is space_icon or space_background and owner_id matches
+
+websocket:
+  server_to_client:              # added to the E02 frames
+    space.updated:   { space: space }                    # creation, add to a space, settings, admin, add_policy: to every member
+    member.updated:  { member: "member without presence" }   # added or nickname changed: to every member, the added member included
+    member.left:     { space_id: uuid, user_id: uuid }   # excluded or left: to the remaining members
+    space.removed:   { space_id: uuid }                  # last delivery to a member who left or was excluded (AD-3)
+  client_rules:
+    - "membership frames carry no seq; on reconnect call GET /spaces before GET /conversations"
+    - "on space.updated for an unknown space, add it and open its conversation with GET /changes?after_seq=0 or the history"
+    - "on space.removed, drop the space and its conversation"
+
+export_parts:                    # appended to identity EXPORT_PARTS
+  core.memberships: "spaces of the user: space id, kind, name, nickname, is_admin, joined_at (exact columns left to bmad-build)"

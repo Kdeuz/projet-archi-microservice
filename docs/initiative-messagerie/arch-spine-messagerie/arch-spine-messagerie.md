@@ -6,7 +6,7 @@ version: 1.1.0
 category: delivery
 status: final
 created: "2026-12-08"
-updated: "2026-12-09"
+updated: "2026-12-11"
 sources:
   - AGENTS.md
   - docs/README.md
@@ -256,7 +256,8 @@ Seul composant probabiliste : le `classifier`. Aucun LLM, aucun RAG, aucun outil
 - **Binds:** E01, E03, E04, E07
 - **Prevents:** un fichier lu sans droit (INV-2) ; un fichier encore lisible après suppression (INV-7) ; un calcul de droit dans `media`.
 - **Rule:** seul `media` accède au stockage des fichiers. Le stockage est un volume Docker ; un stockage objet ne change que l'intérieur de `media` (OQ-6).
-- **Rule:** `core` (espaces, pièces jointes) et `identity` (export) émettent des URL de lecture signées, valables 15 min. Chacun signe avec sa propre clé. `media` reçoit les clés de vérification par configuration. `media` vérifie signature, audience et expiration, et refuse un billet d'envoi déjà servi.
+- **Rule:** `core` (pièces jointes) et `identity` (export) émettent des URL de lecture signées, valables 15 min. Chacun signe avec sa propre clé. `media` reçoit les clés de vérification par configuration. `media` vérifie signature, audience et expiration, et refuse un billet d'envoi déjà servi.
+- **Rule:** une image d'espace (photo, fond) n'est pas privée. `media` la sert à tout porteur d'un jeton d'accès valide, sans URL signée. `core` signe son billet d'envoi (AD-43 de l'[arch-epic de E03](../tickets/epic-groupes-prives/arch-epic-groupes-prives/arch-epic-groupes-prives.md)).
 - **Rule:** un avatar n'est pas privé. `media` le sert à tout porteur d'un jeton d'accès valide, sans URL signée (AD-27 de l'[arch-epic de E01](../tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/arch-epic-comptes-et-profils.md#ad-27--avatar-lisible-par-tout-utilisateur-connecté)).
 - **Rule:** quand un service supprime une référence de fichier, il publie un événement de suppression. `media` efface alors le fichier, et toute URL signée vers lui échoue.
 - **Rule:** E01 définit l'envoi de fichier par billet signé et l'URL signée ([contract.yaml](../tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/contract.yaml)). E07 étend ce contrat aux pièces jointes.
@@ -473,14 +474,15 @@ erDiagram
 | Signaux de présence et de saisie | écrit | E01, E02 | [contract.yaml de E01](../tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/contract.yaml), [contract.yaml de E02](../tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml) |
 | Événements WebSocket vers le client | écrit | E02 | [contract.yaml](../tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml) |
 | Événements de Message, `seq`, resynchronisation | écrit | E02 | [contract.yaml](../tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml) |
-| API HTTP de `core` | écrit | E02 ; E03 à E10 l'étendent | [contract.yaml](../tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml) |
+| API HTTP de `core` | écrit | E02 ; E03 à E10 l'étendent | [contract.yaml de E02](../tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml), [contract.yaml de E03](../tickets/epic-groupes-prives/arch-epic-groupes-prives/contract.yaml) |
+| Espace, Membre, images d'espace, journal d'audit | écrit | E03 ; E04 et E05 l'étendent | [contract.yaml](../tickets/epic-groupes-prives/arch-epic-groupes-prives/contract.yaml) |
 | Porte de modération : états `pending` et `in_review` | à écrire | E04 ; E09 y branche le score | `arch-epic` de E04 (à créer) |
 | Requête de score du `classifier` | à écrire | E09 | `arch-epic` de E09 (à créer) |
 | Webhook entrant | à écrire | E10 | `arch-epic` de E10 (à créer) |
 
 ## Capability map
 
-Les décisions qui lient `all` valent pour chaque epic : AD-1, AD-2, AD-3, AD-4, AD-6, AD-7, AD-11, AD-15, AD-17, AD-18. S'y ajoutent trois décisions de l'[arch-epic de E01](../tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/arch-epic-comptes-et-profils.md) : flux JetStream par producteur (AD-19), jeton d'accès EdDSA (AD-20), export par Object Store (AD-28). L'avatar lisible par tout utilisateur connecté (AD-27) lie E02 à E10. De l'[arch-epic de E02](../tickets/epic-amis-et-mp/arch-epic-amis-et-mp/arch-epic-amis-et-mp.md) : changement numéroté et resynchronisation (AD-29), livraison directe après le commit (AD-30), messages d'un compte supprimé anonymisés (AD-34) et envoi idempotent (AD-36) lient E02 à E10 selon leurs `Binds`. La colonne « Décisions propres » liste les autres, d'après leurs `Binds`.
+Les décisions qui lient `all` valent pour chaque epic : AD-1, AD-2, AD-3, AD-4, AD-6, AD-7, AD-11, AD-15, AD-17, AD-18. S'y ajoutent trois décisions de l'[arch-epic de E01](../tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/arch-epic-comptes-et-profils.md) : flux JetStream par producteur (AD-19), jeton d'accès EdDSA (AD-20), export par Object Store (AD-28). L'avatar lisible par tout utilisateur connecté (AD-27) lie E02 à E10. De l'[arch-epic de E02](../tickets/epic-amis-et-mp/arch-epic-amis-et-mp/arch-epic-amis-et-mp.md) : changement numéroté et resynchronisation (AD-29), livraison directe après le commit (AD-30), messages d'un compte supprimé anonymisés (AD-34) et envoi idempotent (AD-36) lient E02 à E10 selon leurs `Binds`. De l'[arch-epic de E03](../tickets/epic-groupes-prives/arch-epic-groupes-prives/arch-epic-groupes-prives.md) : Espace et Membre génériques (AD-37), accès par l'appartenance (AD-38), verrou d'espace (AD-39), retrait par l'état `removed` (AD-41) et journal d'audit (AD-42) lient E03 à E09 selon leurs `Binds`. La colonne « Décisions propres » liste les autres, d'après leurs `Binds`.
 
 | Epic | Services | Décisions propres |
 |---|---|---|
