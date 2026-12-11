@@ -3,7 +3,7 @@ title: 'Backend : « vu » et « en train d''écrire »'
 type: feature
 ticket: '3'
 created: '2026-12-10'
-status: built
+status: done
 baseline_revision: '5f18e1f94f96220b75067f6338145262e183dd70'
 route: full
 route_source: pinned

@@ -3,7 +3,7 @@ title: 'Backend : amis et blocage'
 type: feature
 ticket: '1'
 created: '2026-12-09'
-status: built
+status: done
 baseline_revision: '06952aabadfad41ac9c059b6694373834cddb0d9'
 route: full
 route_source: pinned

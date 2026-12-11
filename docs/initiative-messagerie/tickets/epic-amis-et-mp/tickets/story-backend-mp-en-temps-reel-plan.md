@@ -3,7 +3,7 @@ title: 'Backend : MP en temps réel'
 type: feature
 ticket: '2'
 created: '2026-12-10'
-status: built
+status: done
 baseline_revision: '3d5686844a5ca141a70d1ed070b45b6e239b4de6'
 route: full
 route_source: pinned

@@ -3,7 +3,7 @@ title: 'Backend : compte supprimé et export dans core'
 type: feature
 ticket: '4'
 created: '2026-12-11'
-status: built
+status: done
 baseline_revision: '9664f1a1c5430eb7bc6d5ebdad37f19fefb8750e'
 route: full
 route_source: pinned

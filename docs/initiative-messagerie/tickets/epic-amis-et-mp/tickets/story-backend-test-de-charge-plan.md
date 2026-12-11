@@ -3,7 +3,7 @@ title: 'Backend : test de charge'
 type: feature
 ticket: '5'
 created: '2026-12-11'
-status: built
+status: done
 baseline_revision: '77019bb9f18b43f3a599a9ac5cdb78b0f5376bc2'
 route: full
 route_source: pinned
