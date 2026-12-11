@@ -6,3 +6,14 @@ Dépôt : [github.com/Kdeuz/projet-archi-microservice](https://github.com/Kdeuz/
 
 - Contexte et règles : [`AGENTS.md`](AGENTS.md)
 - Documentation : [`docs/README.md`](docs/README.md)
+
+## Test de charge
+
+`load/run.sh` monte la pile `compose` avec `compose.load.yaml`, joue `load/messagerie.js` (k6, 50 utilisateurs connectés qui s'écrivent en messages directs) et écrit le rapport `docs/charge/<date>-<commit court>.md` : p95, écart à 300 ms, connexions max lues dans le journal de `gateway`. Le script sort avec le code de k6 : non nul si p95 dépasse le seuil.
+
+```
+load/run.sh                  # seuil p95 : 1000 ms
+P95_MAX_MS=300 load/run.sh   # seuil p95 choisi
+```
+
+Prérequis : Docker Compose, `jq`, un `.env` copié de `.env.example`.

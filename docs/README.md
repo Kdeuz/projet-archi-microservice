@@ -15,6 +15,7 @@ Contrat de la documentation du projet. Pour chaque type de document, ce fichier 
 | Plan d'implémentation | `tickets.toml` | Sofia | `tickets/tickets.toml` de chaque conteneur ; l'ordre des tables est l'ordre de construction |
 | Plan d'une story | `plan-template` | `bmad-build` | à côté de sa story, `story-<slug>-plan.md` |
 | Veille | aucun | agent `veille` | `docs/veille/<sujet>.md` |
+| Rapport de test de charge | aucun | `load/run.sh` | `docs/charge/<date>-<commit court>.md` |
 
 L'arbre BMAD (`docs/initiative-*`) appartient aux skills BMAD et à leurs scripts (`tickets.py`). Personne ne déplace ni ne renomme ses dossiers à la main.
 

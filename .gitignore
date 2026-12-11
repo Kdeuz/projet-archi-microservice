@@ -16,3 +16,6 @@ dist/
 # Réglages personnels de Claude Code
 .claude/settings.local.json
 CLAUDE.local.md
+
+# Sorties du test de charge
+load/out/

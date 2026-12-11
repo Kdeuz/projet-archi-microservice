@@ -45,6 +45,19 @@ pub async fn run_sweeper(registry: Arc<Registry>) {
     }
 }
 
+/// Compte des connexions WebSocket dans le journal, toutes les 10 s (`contract.yaml`
+/// `limits.gateway_connection_log_interval_seconds`).
+pub async fn run_connection_log(registry: Arc<Registry>) {
+    let mut tick = tokio::time::interval(Duration::from_secs(10));
+    loop {
+        tick.tick().await;
+        tracing::info!(
+            connections = registry.connection_count(),
+            "connexions WebSocket"
+        );
+    }
+}
+
 /// Publie chaque changement sur NATS core, dans l'ordre de leur calcul.
 pub async fn run_publisher(client: async_nats::Client, mut changes: UnboundedReceiver<Change>) {
     while let Some(change) = changes.recv().await {

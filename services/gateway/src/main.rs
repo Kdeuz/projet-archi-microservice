@@ -37,6 +37,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         registry.clone(),
     ));
     tokio::spawn(gateway::run_publisher(nats, changes_rx));
+    tokio::spawn(gateway::run_connection_log(registry.clone()));
     tokio::spawn(gateway::run_sweeper(registry));
 
     let listener = tokio::net::TcpListener::bind(&config.bind_addr).await?;

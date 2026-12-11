@@ -245,6 +245,16 @@ impl Registry {
         self.users.lock().unwrap().len()
     }
 
+    /// Connexions WebSocket ouvertes, en attente et prêtes.
+    pub fn connection_count(&self) -> usize {
+        self.users
+            .lock()
+            .unwrap()
+            .values()
+            .map(|e| e.conns.len())
+            .sum()
+    }
+
     /// `delivery.<user_id>` : envoie la trame à chaque connexion prête et non révoquée du compte.
     pub fn deliver(&self, user_id: Uuid, frame: &str) {
         let users = self.users.lock().unwrap();
@@ -475,6 +485,20 @@ mod tests {
         f.reg.close(f.user, a, f.t0);
         f.reg.close(f.user, b, f.t0);
         assert_eq!(f.reg.user_count(), 1);
+    }
+
+    #[test]
+    fn connection_count_sums_connections_of_all_users() {
+        let f = Fixture::new();
+        let a = f.connect(Status::Online);
+        let _b = f.connect(Status::Online);
+        let (tx, _rx) = unbounded_channel();
+        let (other, other_conn) = (Uuid::now_v7(), Uuid::now_v7());
+        f.reg
+            .register_pending(other, other_conn, Uuid::now_v7(), tx, f.t0);
+        assert_eq!(f.reg.connection_count(), 3);
+        f.reg.close(f.user, a.id, f.t0);
+        assert_eq!(f.reg.connection_count(), 2);
     }
 
     #[test]
