@@ -1,0 +1,160 @@
+# Stories de l'epic Groupes privés (E03).
+# L'ordre des tables est l'ordre de construction. Un `id` n'est jamais réutilisé.
+# Règle de découpage : chaque story est backend ou frontend, jamais les deux.
+# Une story frontend dépend de la story backend dont elle consomme le contrat.
+# Deux voies : backend (1 à 6) et frontend (7 et 8). Dans chaque voie, les stories touchent le même code et s'enchaînent.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Backend : créer un groupe et y discuter"
+description = "Un utilisateur crée un groupe avec 1 à 9 amis et en devient l'admin ; les membres y envoient, éditent et suppriment des messages livrés en temps réel, avec « vu » et « en train d'écrire ». Elle crée Espace et Membre dans `core` et ouvre les routes de message de E02 aux membres d'un groupe."
+verify = "Par `curl` et `websocat` sur la pile `compose` : A crée un groupe avec B et C, chacun reçoit `space.updated` ; A envoie, B et C reçoivent `message.created` ; C, non ami de B, écrit et B reçoit ; un tiers reçoit `404`. `cargo test -p core` est vert, dont 20 envois concurrents par 5 membres (`seq` 1 à 20 sans trou)."
+covers = ["E03-REQ-01", "E03-REQ-02", "E03-REQ-03", "E03-REQ-04", "E03-REQ-05", "E03-REQ-06", "E03-REQ-12", "E03-REQ-27", "E03-REQ-28", "E03-REQ-29", "E03-REQ-30", "E03-REQ-31", "E03-REQ-32"]
+okrs = ["OKR-1"]
+invariants = ["INV-1", "INV-2", "INV-3", "INV-4"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/arch-epic-groupes-prives.md",
+  "docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/arch-epic-groupes-prives.md (AD-37, AD-38, AD-39, AD-40, AD-45)",
+  "architecture — docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/contract.yaml",
+]
+after = ["2.4"]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Backend : retrait d'un message et journal d'audit"
+description = "L'admin retire un message du groupe : son contenu disparaît de toute lecture ultérieure, chaque membre reçoit le retrait, et l'action entre au journal d'audit dans la même transaction. Elle crée la table `audit_log`."
+verify = "Par `curl` et `websocat` : l'admin retire un message de B, chaque membre reçoit `message.updated` à l'état `removed` ; le message revient sans contenu dans `/messages` et `/changes` ; B qui l'édite reçoit `409 message_removed` ; un membre qui retire reçoit `403 permission_denied`. `cargo test -p core` est vert, dont une seule ligne `message.removed` au journal après deux retraits."
+covers = ["E03-REQ-33", "E03-REQ-34", "E03-REQ-35", "E03-REQ-36", "E03-REQ-37", "E03-REQ-38"]
+invariants = ["INV-1", "INV-2", "INV-7", "INV-8"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/arch-epic-groupes-prives.md",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/arch-epic-groupes-prives.md (AD-41, AD-42)",
+  "architecture — docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/contract.yaml",
+]
+after = [1]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Backend : gérer les membres"
+description = "Les membres d'un groupe s'ajoutent selon le réglage d'ajout, partent ou sont exclus, se donnent un pseudo et voient la présence les uns des autres ; l'admin transfère son rôle, un successeur le reprend à son départ, et le dernier départ supprime le groupe."
+verify = "Par `curl` et `websocat` : avec `admin_only`, B ajoute D et reçoit `403 permission_denied` ; l'admin ajoute D, qui lit tout l'historique ; l'admin exclut C, C reçoit `space.removed` puis `404` ; l'admin part, le plus ancien membre devient admin ; un co-membre non ami reçoit `presence.updated`. `cargo test -p core` est vert, dont deux ajouts concurrents dans un groupe de 9 membres (un `201`, un `409 space_full`)."
+covers = ["E03-REQ-04", "E03-REQ-05", "E03-REQ-06", "E03-REQ-07", "E03-REQ-08", "E03-REQ-09", "E03-REQ-10", "E03-REQ-11", "E03-REQ-16", "E03-REQ-17", "E03-REQ-18", "E03-REQ-19", "E03-REQ-20", "E03-REQ-21", "E03-REQ-22", "E03-REQ-23", "E03-REQ-24", "E03-REQ-25", "E03-REQ-26", "E03-REQ-37", "E03-REQ-39", "E03-REQ-40", "E01-REQ-31", "E01-REQ-33", "E01-REQ-45"]
+invariants = ["INV-1", "INV-2", "INV-8"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/arch-epic-groupes-prives.md",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/arch-epic-groupes-prives.md (AD-38, AD-39, AD-40, AD-42, AD-44, AD-45)",
+  "architecture — docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/contract.yaml",
+]
+after = [2]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 4
+type = "story"
+title = "Backend : personnaliser le groupe"
+description = "L'admin donne au groupe un nom, une photo et un fond que chaque membre reçoit ; une image remplacée, retirée ou orpheline d'un groupe supprimé est effacée par `media`. `core` signe les billets d'envoi des images d'espace."
+verify = "Par `curl` et `websocat` : l'admin obtient un billet `icon`, envoie un PNG à `media`, pose `icon_file_id`, chaque membre reçoit `space.updated` ; `GET /api/media/space-images/{file_id}` rend l'image à tout utilisateur connecté ; l'admin remplace la photo, l'ancienne répond `404` une fois `core.file.released` consommé ; un membre qui change le nom reçoit `403 permission_denied`. `cargo test -p media` est vert : `core.file.released` avec un `owner_id` faux n'efface rien."
+covers = ["E03-REQ-13", "E03-REQ-14", "E03-REQ-15", "E03-REQ-16"]
+invariants = ["INV-1", "INV-2"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/arch-epic-groupes-prives.md",
+  "docs/initiative-messagerie/tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/contract.yaml",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/arch-epic-groupes-prives.md (AD-43)",
+  "architecture — docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/contract.yaml",
+  "architecture — docs/initiative-messagerie/arch-spine-messagerie/arch-spine-messagerie.md (AD-10)",
+]
+after = [3, "1.5"]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 5
+type = "story"
+title = "Backend : compte supprimé et export dans les groupes"
+description = "Un compte supprimé quitte chacun de ses groupes, avec succession d'admin et suppression d'un groupe vide, et son identifiant disparaît du journal d'audit ; un export contient ses appartenances aux groupes."
+verify = "Par `curl` : A, admin d'un groupe avec B et C, supprime son compte ; B devient admin, les messages de A restent avec `author_id` `null`, `audit_log` ne contient plus l'identifiant de A ; un export de B contient `core.memberships`. `cargo test -p core` est vert : une suppression concurrente d'un envoi dans le groupe ne se bloque pas."
+covers = ["E03-REQ-41", "E03-REQ-42", "E03-REQ-43", "E01-REQ-36", "E01-REQ-42"]
+invariants = ["INV-7", "INV-8"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/arch-epic-groupes-prives.md",
+  "docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/arch-epic-amis-et-mp.md",
+  "docs/adr/ADR-0005-consommateur-sans-perte.md",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/arch-epic-groupes-prives.md (AD-39, AD-42), section Component and state flows",
+  "architecture — docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/arch-epic-amis-et-mp.md (AD-34)",
+]
+after = [4]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 6
+type = "story"
+title = "Backend : test de charge des groupes"
+description = "Le test k6 rejouable mesure la latence de livraison en groupe à 50 connectés répartis en 10 groupes de 5 et échoue au-dessus de 1 s au p95 (OKR-1 Passable). Le rapport place le p95 des groupes à côté de celui des MP et donne le nombre de connectés (OKR-2)."
+verify = "`docker compose run k6` sur la pile `compose` : 50 utilisateurs en 10 groupes de 5 ; le rapport donne le p95 des groupes, celui des MP, l'écart à 300 ms et le nombre de connectés lu dans les journaux de `gateway` ; le seuil `p(95)<1000` passe."
+covers = ["E03-REQ-44"]
+okrs = ["OKR-1", "OKR-2"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/arch-epic-groupes-prives.md",
+  "docs/initiative-messagerie/tickets/epic-amis-et-mp/tickets/story-backend-test-de-charge.md",
+  "docs/veille/k6-test-de-charge.md",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/arch-epic-groupes-prives.md, section Invariants and decisions (Vérification contre OKR et invariants)",
+  "research — docs/veille/k6-test-de-charge.md",
+]
+after = [5, "2.5"]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 7
+type = "story"
+title = "Frontend : groupe et discussion"
+description = "Un utilisateur crée un groupe avec ses amis, y discute en temps réel avec « vu par N » et « en train d'écrire », et l'admin retire un message. Elle consomme les stories 1 et 2."
+covers = ["E03-REQ-01", "E03-REQ-12", "E03-REQ-27", "E03-REQ-31", "E03-REQ-32", "E03-REQ-33", "E03-REQ-34"]
+after = [2, "2.8"]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 8
+type = "story"
+title = "Frontend : membres et personnalisation"
+description = "Un membre gère les membres et son pseudo, voit leur présence, et l'admin règle le nom, la photo, le fond et le réglage d'ajout du groupe. Elle consomme les stories 3 et 4."
+covers = ["E03-REQ-08", "E03-REQ-09", "E03-REQ-13", "E03-REQ-14", "E03-REQ-17", "E03-REQ-18", "E03-REQ-20", "E03-REQ-21", "E03-REQ-24", "E03-REQ-25", "E03-REQ-40"]
+after = [4, 7]
+hitl = false
+risk = "low"
+refine = true
