@@ -15,6 +15,7 @@ use crate::{exports, mail};
 
 /// Gestionnaire du consommateur `identity`. `parts` : les parts attendues d'un export
 /// (`EXPORT_PARTS`) ; `store` : le seau `export-parts`.
+#[derive(Clone)]
 pub struct Handler {
     pub store: ObjectStore,
     pub parts: Vec<String>,
@@ -58,7 +59,7 @@ impl EventHandler for Handler {
                     _ => Vec::new(),
                 })
             }
-            "media.export.part_ready" => {
+            "media.export.part_ready" | "core.export.part_ready" => {
                 let ready: PartReady = serde_json::from_value(envelope.data.clone())?;
                 let recorded = exports::record_part(
                     tx,

@@ -53,8 +53,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         config.outbox_poll_interval,
         config.outbox_published_retention,
     ));
+    let handler = events::Handler {
+        store: store.clone(),
+        parts: config.export_parts.clone(),
+    };
     tokio::spawn(common::consumer::run(
-        jetstream_consumer,
+        jetstream_consumer.clone(),
         "MEDIA".to_owned(),
         "identity".to_owned(),
         vec![
@@ -62,10 +66,16 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             "media.export.part_ready".to_owned(),
         ],
         pool.clone(),
-        events::Handler {
-            store: store.clone(),
-            parts: config.export_parts.clone(),
-        },
+        handler.clone(),
+        common::consumer::BACKOFF,
+    ));
+    tokio::spawn(common::consumer::run(
+        jetstream_consumer,
+        "CORE".to_owned(),
+        "identity".to_owned(),
+        vec!["core.export.part_ready".to_owned()],
+        pool.clone(),
+        handler,
         common::consumer::BACKOFF,
     ));
     tokio::spawn(exports::run_worker(pool.clone(), store, config.clone()));

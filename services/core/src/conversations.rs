@@ -142,6 +142,7 @@ async fn open_dm(
     let mut tx = state.pool.begin().await.map_err(internal)?;
     pair.lock(&mut tx).await?;
     profiles::lock_actor(&mut tx, me).await?;
+    profiles::lock_target(&mut tx, body.user_id).await?;
     if !friends(&mut tx, pair).await? {
         return Err(Problem::new(ProblemCode::DmRefused));
     }

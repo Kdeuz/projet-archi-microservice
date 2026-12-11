@@ -334,4 +334,29 @@ mod tests {
         assert_eq!(secs(0), 1);
         assert_eq!(secs(i64::MAX), 60);
     }
+
+    /// Un durable créé avec un filtre prend les deux filtres à la réouverture (`create_consumer`
+    /// est un create-or-update) : `core` peut ajouter des sujets à son durable existant.
+    #[tokio::test]
+    async fn open_updates_the_filters_of_an_existing_durable() {
+        let url = std::env::var("NATS_URL").unwrap_or_else(|_| "nats://127.0.0.1:4223".into());
+        let js = jetstream::new(async_nats::connect(&url).await.unwrap());
+        let id = Uuid::now_v7().simple().to_string();
+        let (stream, durable) = (format!("TEST_{id}"), format!("d{id}"));
+        let subjects = [format!("t{id}.a"), format!("t{id}.b")];
+        js.create_stream(jetstream::stream::Config {
+            name: stream.clone(),
+            subjects: vec![format!("t{id}.>")],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        open(&js, &stream, &durable, &subjects[..1]).await.unwrap();
+        let mut reopened = open(&js, &stream, &durable, &subjects).await.unwrap();
+        let info = reopened.info().await.unwrap();
+        let mut got = info.config.filter_subjects.clone();
+        got.sort();
+        assert_eq!(got, subjects.to_vec());
+        js.delete_stream(&stream).await.unwrap();
+    }
 }

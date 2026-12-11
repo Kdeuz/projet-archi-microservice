@@ -17,7 +17,7 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use common::consumer::{self, Envelope};
-use core_service::{config::Config, presence, profiles, router, signals, state::AppState};
+use core_service::{config::Config, events, presence, router, signals, state::AppState};
 use ed25519_dalek::SigningKey;
 use futures_util::StreamExt;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
@@ -106,6 +106,7 @@ pub struct Core {
     pub app: Router,
     pub pool: PgPool,
     pub nats: async_nats::Client,
+    pub store: async_nats::jetstream::object_store::ObjectStore,
 }
 
 impl Drop for Core {
@@ -142,7 +143,11 @@ impl Core {
             pool.clone(),
             format!("test-{}", Uuid::now_v7()),
         ));
+        let store = common::export::ensure_bucket(&async_nats::jetstream::new(nats.clone()))
+            .await
+            .unwrap();
         Self {
+            store,
             subscriber,
             typing_subscriber,
             app: router(state),
@@ -199,9 +204,33 @@ impl Core {
             "data": { "user_id": user, "username": username, "avatar_file_id": avatar },
         }))
         .unwrap();
-        consumer::process(&self.pool, &profiles::Handler, &envelope)
+        self.process(&envelope).await
+    }
+
+    pub async fn process(&self, envelope: &Envelope) -> bool {
+        let handler = events::Handler {
+            store: self.store.clone(),
+        };
+        consumer::process(&self.pool, &handler, envelope)
             .await
             .unwrap()
+    }
+
+    /// Un événement d'`identity` rejoué par le consommateur.
+    pub fn event(kind: &str, data: Value) -> Envelope {
+        serde_json::from_value(json!({
+            "id": Uuid::now_v7(), "type": kind, "version": 1,
+            "occurred_at": "2026-12-11T10:00:00Z", "producer": "identity", "data": data,
+        }))
+        .unwrap()
+    }
+
+    pub async fn delete_account(&self, user: Uuid) -> bool {
+        self.process(&Self::event(
+            "identity.user.deleted",
+            json!({ "user_id": user }),
+        ))
+        .await
     }
 
     /// Un utilisateur connu de `core`.
@@ -293,5 +322,36 @@ impl Core {
             .await;
         assert_eq!(r.status, StatusCode::OK);
         id
+    }
+
+    /// A et B amis, leur MP ouvert : `(conversation, a, b)`.
+    pub async fn open_dm(&self, a_name: &str, b_name: &str) -> (Uuid, Uuid, Uuid) {
+        let a = self.user(a_name).await;
+        let b = self.user(b_name).await;
+        self.make_friends(a, b, b_name).await;
+        let r = self
+            .call("POST", "/dms", a, Some(json!({ "user_id": b })))
+            .await;
+        assert_eq!(r.status, StatusCode::CREATED);
+        (
+            r.body["conversation_id"].as_str().unwrap().parse().unwrap(),
+            a,
+            b,
+        )
+    }
+
+    pub async fn say(&self, user: Uuid, conv: Uuid, content: &str) -> Reply {
+        let t = token(7, KID, "messagerie", user, now() + 900);
+        self.send(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/conversations/{conv}/messages"))
+                .header(header::COOKIE, format!("access_token={t}"))
+                .header("Idempotency-Key", Uuid::now_v7().to_string())
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "content": content }).to_string()))
+                .unwrap(),
+        )
+        .await
     }
 }

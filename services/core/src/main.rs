@@ -1,5 +1,5 @@
 use core_service::{
-    MIGRATOR, config::Config, presence, probe, profiles, router, signals, state::AppState,
+    MIGRATOR, config::Config, events, presence, probe, router, signals, state::AppState,
 };
 use sqlx::postgres::PgPoolOptions;
 
@@ -41,14 +41,20 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         config.outbox_poll_interval,
         config.outbox_published_retention,
     ));
-    // Story 2.4 ajoutera `identity.user.deleted` et `identity.export.requested` à ce durable.
+    let store = common::export::ensure_bucket(&jetstream)
+        .await
+        .map_err(|e| e.to_string())?;
     tokio::spawn(common::consumer::run(
         jetstream,
         "IDENTITY".to_owned(),
         "core".to_owned(),
-        vec!["identity.profile.updated".to_owned()],
+        vec![
+            "identity.profile.updated".to_owned(),
+            "identity.user.deleted".to_owned(),
+            "identity.export.requested".to_owned(),
+        ],
         pool.clone(),
-        profiles::Handler,
+        events::Handler { store },
         common::consumer::BACKOFF,
     ));
     tokio::spawn(presence::run_subscriber(

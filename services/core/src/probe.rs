@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::{config::Config, conversations::internal, state::AppState, ts};
+use crate::{config::Config, conversations::internal, profiles, state::AppState, ts};
 
 const MAX_LATENCY_MS: i64 = 60_000;
 
@@ -92,6 +92,13 @@ async fn latency_samples(
     state.latency_limiter.check(auth.user_id)?;
     let ids: Vec<Uuid> = batch.samples.iter().map(|s| s.message_id).collect();
     let ms: Vec<i64> = batch.samples.iter().map(|s| s.latency_ms).collect();
+    let mut tx = state.pool.begin().await.map_err(internal)?;
+    // Acteur supprimé : échantillons ignorés en silence ; sinon la suppression en cours attend.
+    match profiles::lock_actor(&mut tx, auth.user_id).await {
+        Ok(()) => {}
+        Err(p) if p.code() == ProblemCode::DmRefused => return Ok(StatusCode::NO_CONTENT),
+        Err(p) => return Err(p),
+    }
     sqlx::query(
         "INSERT INTO latency_samples (message_id, recipient_id, latency_ms) \
          SELECT m.id, $3, s.ms::int \
@@ -106,9 +113,10 @@ async fn latency_samples(
     .bind(&ms)
     .bind(auth.user_id)
     .bind(MAX_LATENCY_MS)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await
     .map_err(internal)?;
+    tx.commit().await.map_err(internal)?;
     Ok(StatusCode::NO_CONTENT)
 }
 

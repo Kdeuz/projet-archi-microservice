@@ -1955,6 +1955,25 @@ fn media_part(export_id: Uuid) -> Value {
     })
 }
 
+fn core_part(export_id: Uuid, part: &str) -> Value {
+    json!({
+        "export_id": export_id,
+        "part": part,
+        "object_name": format!("{export_id}/{part}.csv"),
+    })
+}
+
+const CORE_PARTS: [&str; 3] = ["core.friendships", "core.blocks", "core.messages"];
+
+impl Api {
+    async fn feed_core_parts(&self, export_id: Uuid, parts: &[&str]) {
+        for part in parts {
+            self.feed("core.export.part_ready", core_part(export_id, part))
+                .await;
+        }
+    }
+}
+
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn export_request_needs_a_session(pool: PgPool) {
     let api = Api::new(pool).await;
@@ -2054,6 +2073,8 @@ async fn completeness_writes_parts_ready_once_even_for_simultaneous_parts(pool: 
         .execute(&api.pool)
         .await
         .unwrap();
+    api.feed_core_parts(id, &CORE_PARTS).await;
+    assert_eq!(api.status(id).await, "requested");
     let mut sessions = media_part(id);
     sessions["part"] = json!("identity.sessions");
     sessions["object_name"] = json!(format!("{id}/identity.sessions.csv"));
@@ -2070,8 +2091,22 @@ async fn completeness_writes_parts_ready_once_even_for_simultaneous_parts(pool: 
     let ready = api.outbox("identity.export.parts_ready").await;
     assert_eq!(ready.len(), 1);
     assert_eq!(ready[0]["user_id"].as_str().unwrap().len(), 36);
-    assert_eq!(ready[0]["parts"].as_array().unwrap().len(), 3);
-    assert_eq!(api.count("SELECT count(*) FROM export_parts").await, 3);
+    assert_eq!(ready[0]["parts"].as_array().unwrap().len(), 6);
+    assert_eq!(api.count("SELECT count(*) FROM export_parts").await, 6);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn export_is_assembling_only_after_the_third_core_part(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let (cookie, _) = api.active_session("a@b.fr", "alice").await;
+    let (id, _) = api.export_for(&cookie).await;
+    api.feed("media.export.part_ready", media_part(id)).await;
+    api.feed_core_parts(id, &CORE_PARTS[..2]).await;
+    assert_eq!(api.status(id).await, "requested");
+    assert!(api.outbox("identity.export.parts_ready").await.is_empty());
+    api.feed_core_parts(id, &CORE_PARTS[2..]).await;
+    assert_eq!(api.status(id).await, "assembling");
+    assert_eq!(api.outbox("identity.export.parts_ready").await.len(), 1);
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -2096,7 +2131,7 @@ async fn unknown_part_or_export_is_noted_nowhere(pool: PgPool) {
     let (id, _) = api.export_for(&cookie).await;
     api.feed(
         "media.export.part_ready",
-        json!({ "export_id": id, "part": "core.messages", "object_name": "x" }),
+        json!({ "export_id": id, "part": "core.unknown", "object_name": "x" }),
     )
     .await;
     api.feed("media.export.part_ready", media_part(Uuid::now_v7()))
@@ -2119,6 +2154,7 @@ async fn stored_zip_makes_the_export_ready_sends_the_mail_and_clears_parts(pool:
     let (cookie, _) = api.active_session("a@b.fr", "alice").await;
     let (id, _) = api.export_for(&cookie).await;
     api.feed("media.export.part_ready", media_part(id)).await;
+    api.feed_core_parts(id, &CORE_PARTS).await;
     common::export::put_part(&api.store, &format!("{id}/media.files.csv"), b"x")
         .await
         .unwrap();

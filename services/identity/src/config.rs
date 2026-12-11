@@ -143,7 +143,7 @@ impl Config {
             export_worker_interval: secs("EXPORT_WORKER_INTERVAL_SECONDS", 15 * 60)?,
             export_parts: get("EXPORT_PARTS")
                 .filter(|v| !v.is_empty())
-                .unwrap_or_else(|| "identity.account,identity.sessions,media.files".into())
+                .unwrap_or_else(|| "identity.account,identity.sessions,media.files,core.friendships,core.blocks,core.messages".into())
                 .split(',')
                 .map(|t| t.trim().to_owned())
                 .filter(|t| !t.is_empty())

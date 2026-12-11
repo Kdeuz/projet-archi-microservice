@@ -62,6 +62,7 @@ async fn block(
     let pair = Pair::new(me, target);
     pair.lock(&mut tx).await?;
     profiles::lock_actor(&mut tx, me).await?;
+    profiles::lock_target(&mut tx, target).await?;
     if !profiles::is_known(&mut tx, target).await? {
         return Err(Problem::new(ProblemCode::NotFound));
     }
