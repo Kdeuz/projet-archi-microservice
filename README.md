@@ -17,3 +17,7 @@ P95_MAX_MS=300 load/run.sh   # seuil p95 choisi
 ```
 
 Prérequis : Docker Compose, `jq`, un `.env` copié de `.env.example`.
+
+## Client web
+
+`docker compose up --build` construit le client Lit (`web/`) et Caddy le sert sur `http://localhost:8080` (`WEB_PORT`). Les e-mails d'activation arrivent dans Mailpit, `http://127.0.0.1:8025` avec `compose.dev.yaml`. Développement du client seul : `cd web && npm ci && npm run dev`.

@@ -1,0 +1,36 @@
+/* Jetons de DESIGN.md (thème sombre). */
+:root {
+  --bg: #1a1b1e;
+  --surface: #25272b;
+  --field: #1a1b1e;
+  --border: #3a3d43;
+  --text: #f2f3f5;
+  --muted: #aab0b8;
+  --accent: #6d5ef0;
+  --accent-hover: #7d70f3;
+  --link: #a79ff7;
+  --danger: #ff7b7b;
+  --success: #4ade80;
+  --warn: #f5c451;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 14px;
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+}
+a { color: var(--link); }
+:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
