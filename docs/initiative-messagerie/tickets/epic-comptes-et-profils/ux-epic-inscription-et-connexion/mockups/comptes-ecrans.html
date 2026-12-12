@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Racconnect — maquette inscription, activation, connexion, accueil</title>
+<style>
+:root{--bg:#1a1b1e;--surface:#25272b;--field:#1a1b1e;--border:#3a3d43;--text:#f2f3f5;--muted:#aab0b8;--accent:#6d5ef0;--accent-hover:#7d70f3;--danger:#ff7b7b;--success:#4ade80;--warn:#f5c451;--r:8px;--r-lg:14px;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);min-height:100vh;display:flex;flex-direction:column}
+a{color:#a79ff7}a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #fff;outline-offset:2px}
+main{flex:1;display:grid;place-items:center;padding:24px}
+.card{width:100%;max-width:420px;background:var(--surface);border-radius:var(--r-lg);padding:32px;box-shadow:0 8px 32px #0006}
+h1{font-size:24px;margin:0 0 4px}.sub{color:var(--muted);margin:0 0 24px;font-size:15px}
+label{display:block;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:16px 0 6px}
+input{width:100%;height:44px;background:var(--field);border:1px solid var(--border);border-radius:var(--r);color:var(--text);padding:0 12px;font-size:16px}
+input[aria-invalid=true]{border-color:var(--danger)}
+.hint{font-size:13px;color:var(--muted);margin-top:6px}.err{font-size:13px;color:var(--danger);margin-top:6px}
+.btn{width:100%;height:44px;border:0;border-radius:var(--r);background:var(--accent);color:#fff;font-size:16px;font-weight:600;cursor:pointer;margin-top:24px;display:flex;align-items:center;justify-content:center;gap:8px}
+.btn:hover{background:var(--accent-hover)}.btn[disabled]{opacity:.6;cursor:not-allowed}
+.btn.ghost{background:transparent;border:1px solid var(--border);margin-top:12px}
+.alert{border-radius:var(--r);padding:12px 14px;font-size:14px;margin-bottom:16px;border:1px solid}
+.alert.err{color:var(--danger);border-color:#ff7b7b66;background:#ff7b7b14;margin-top:0}.alert.ok{color:var(--success);border-color:#4ade8066;background:#4ade8014}.alert.warn{color:var(--warn);border-color:#f5c45166;background:#f5c45114}
+.alt{text-align:center;margin-top:20px;font-size:14px;color:var(--muted)}
+.spin{width:16px;height:16px;border:2px solid #fff6;border-top-color:#fff;border-radius:50%;animation:s .7s linear infinite}@keyframes s{to{transform:rotate(360deg)}}
+.logo{display:block;height:44px;width:auto;margin:0 auto 24px}.big{font-size:40px;text-align:center;margin-bottom:8px}.center{text-align:center}
+.pw{position:relative}.pw button{position:absolute;right:6px;top:6px;height:32px;background:none;border:0;color:var(--muted);cursor:pointer}
+.home{display:grid;grid-template-columns:72px 240px 1fr;min-height:100vh;width:100%}
+.rail{background:#111214;padding:12px;display:flex;flex-direction:column;gap:8px;align-items:center}.rail i{width:48px;height:48px;border-radius:16px;background:var(--surface);display:block}.rail i:first-child{background:var(--accent)}
+.side{background:#202225;padding:16px;display:flex;flex-direction:column}.side .me{margin-top:auto;display:flex;align-items:center;gap:10px;background:#18191c;border-radius:var(--r);padding:8px}
+.av{width:36px;height:36px;border-radius:50%;background:var(--accent);display:grid;place-items:center;font-weight:700;position:relative}.av b{position:absolute;right:-2px;bottom:-2px;width:12px;height:12px;border-radius:50%;background:var(--success);border:2px solid #18191c}
+.feed{display:grid;place-items:center;text-align:center;padding:24px;color:var(--muted)}.feed h2{color:var(--text);margin:0 0 6px}
+.link{background:none;border:0;color:#a79ff7;cursor:pointer;font:inherit;text-decoration:underline;padding:0}
+#demo{position:fixed;right:12px;bottom:12px;background:#000c;border:1px solid var(--border);border-radius:var(--r);padding:10px;font-size:12px;max-width:260px;z-index:9}
+#demo b{display:block;margin-bottom:6px}#demo button{margin:2px;font-size:12px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px 6px;cursor:pointer}
+@media(max-width:700px){.home{grid-template-columns:1fr}.rail,.side{display:none}.card{padding:24px}}
+@media (prefers-reduced-motion:reduce){.spin{animation-duration:2s}}
+</style></head><body>
+<main id="app" aria-live="polite"></main>
+<div id="demo"><b>Démo — forcer la réponse d'identity</b><div id="demo-btns"></div></div>
+<script>
+const $=s=>document.querySelector(s);let force=null,user='kdeuz',wait=0;
+const LIM={u:/^[a-z0-9_.]+$/};
+const forces=[['—',null],['invalid_credentials','ic'],['account_unverified','au'],['rate_limited','rl'],['username_taken','ut'],['link_invalid','li'],['réseau coupé','net']];
+$('#demo-btns').innerHTML=forces.map(([l,v])=>`<button data-f="${v}">${l}</button>`).join('')+'<br><button data-r="/register">/register</button><button data-r="/verify-email?token=ok">/verify-email</button><button data-r="/login">/login</button><button data-r="/login?expired">session expirée</button><button data-r="/">accueil</button>';
+$('#demo').onclick=e=>{const t=e.target;if(t.dataset.f!==undefined)force=t.dataset.f==='null'?null:t.dataset.f;if(t.dataset.r)location.hash=t.dataset.r;};
+const field=(id,label,type,extra='',err='')=>`<label for="${id}">${label}</label><input id="${id}" name="${id}" type="${type}" ${extra} ${err?'aria-invalid="true" aria-describedby="'+id+'-e"':''}>${err?`<div class="err" id="${id}-e">${err}</div>`:''}`;
+const pw=(id,label,err='',auto='new-password')=>`<label for="${id}">${label}</label><div class="pw"><input id="${id}" type="password" autocomplete="${auto}" ${err?'aria-invalid="true" aria-describedby="'+id+'-e"':''}><button type="button" data-show="${id}" aria-label="Afficher le mot de passe">Afficher</button></div>${err?`<div class="err" id="${id}-e">${err}</div>`:'<div class="hint">4 à 15 caractères.</div>'}`;
+const view=(h)=>{$('#app').innerHTML=h;const f=$('#app').querySelector('input');if(f&&!f.value)f.focus();};
+function register(errs={},v={}){view(`<form class="card" id="f" novalidate><img class="logo" src="racconnect-sur-fond-sombre.png" alt="Racconnect"><h1>Créer un compte</h1><p class="sub">Rejoins la messagerie en une minute.</p>
+${field('email','E-mail','email','autocomplete="email" value="'+(v.email||'')+'"',errs.email)}
+${field('username','Pseudo','text','autocomplete="username" maxlength="40" value="'+(v.username||'')+'"',errs.username)}${errs.username?'':'<div class="hint">3 à 15 caractères : a-z, 0-9, _ et . </div>'}
+${pw('password','Mot de passe',errs.password)}
+<button class="btn" id="go">Créer mon compte</button><div class="alt">Déjà un compte ? <a href="#/login">Se connecter</a></div></form>`);
+$('#f').onsubmit=async e=>{e.preventDefault();const v={email:$('#email').value.trim(),username:$('#username').value,password:$('#password').value},er={};
+if(!v.email)er.email='Saisis ton e-mail.';
+if(v.username.length<3||v.username.length>15)er.username='Le pseudo compte entre 3 et 15 caractères.';else if(!LIM.u.test(v.username))er.username='Seuls a-z, 0-9, _ et . sont permis.';
+if([...v.password].length<4||[...v.password].length>15)er.password='Le mot de passe compte entre 4 et 15 caractères.';
+if(Object.keys(er).length)return register(er,v);
+busy('Création…');await sleep(700);
+if(force==='ut')return register({username:'Ce pseudo est déjà pris.'},v);
+if(force==='rl')return limited(()=>register({},v));
+sent(v.email);}}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function busy(t){const b=$('#go');b.disabled=true;b.innerHTML='<span class="spin"></span>'+t;}
+function sent(email){view(`<div class="card center"><img class="logo" src="racconnect-sur-fond-sombre.png" alt="Racconnect"><div class="big">✉️</div><h1>Vérifie ta boîte mail</h1><p class="sub">Si cette adresse peut créer un compte, un lien d'activation vient d'y être envoyé. Il est valable 24 h.</p><a class="btn ghost" href="#/login" style="text-decoration:none">Retour à la connexion</a></div>`);}
+function limited(back){wait=45;const draw=()=>{view(`<div class="card"><img class="logo" src="racconnect-sur-fond-sombre.png" alt="Racconnect"><div class="alert warn" role="alert">Trop de tentatives. Réessaie dans <b>${wait} s</b>.</div><button class="btn" id="b" disabled>Patiente…</button></div>`);};draw();const t=setInterval(()=>{wait--;if(wait<=0){clearInterval(t);back();}else draw();},1000);}
+async function verify(){view(`<div class="card center"><img class="logo" src="racconnect-sur-fond-sombre.png" alt="Racconnect"><div class="big"><span class="spin" style="display:inline-block;width:32px;height:32px"></span></div><h1>Activation en cours…</h1></div>`);await sleep(900);
+if(force==='li'||!location.hash.includes('token='))return view(`<div class="card center"><img class="logo" src="racconnect-sur-fond-sombre.png" alt="Racconnect"><div class="big">⏳</div><h1>Lien expiré ou déjà utilisé</h1><p class="sub">Ce lien d'activation ne fonctionne plus. Connecte-toi : on t'en enverra un nouveau.</p><a class="btn" href="#/login" style="text-decoration:none">Aller à la connexion</a></div>`);
+view(`<div class="card center"><img class="logo" src="racconnect-sur-fond-sombre.png" alt="Racconnect"><div class="big">✅</div><h1>Compte activé</h1><p class="sub">Tu peux maintenant te connecter.</p><a class="btn" href="#/login" style="text-decoration:none">Se connecter</a></div>`);}
+function login(o={}){const al=o.expired?'<div class="alert warn" role="status">Ta session a expiré. Reconnecte-toi.</div>':'';
+const msg=o.err?`<div class="alert err" role="alert">${o.err}</div>`:'';
+const un=o.unverified?`<div class="alert warn" role="alert">Ce compte n'est pas encore activé. Active-le avec le lien reçu par e-mail. <button type="button" class="link" id="resend">Recevoir un nouveau lien</button></div>`:'';
+view(`<form class="card" id="f" novalidate><img class="logo" src="racconnect-sur-fond-sombre.png" alt="Racconnect"><h1>Content de te revoir</h1><p class="sub">Connecte-toi pour retrouver tes conversations.</p>${al}${msg}${un}
+${field('identifier','E-mail ou pseudo','text','autocomplete="username" value="'+(o.v||'')+'"')}${pw('password','Mot de passe','','current-password').replace('<div class="hint">4 à 15 caractères.</div>','')}
+<button class="btn" id="go">Se connecter</button><div class="alt">Pas de compte ? <a href="#/register">Créer un compte</a></div></form>`);
+if(o.unverified)$('#resend').onclick=async()=>{await sleep(500);view(`<div class="card center"><img class="logo" src="racconnect-sur-fond-sombre.png" alt="Racconnect"><div class="big">✉️</div><h1>Nouveau lien envoyé</h1><p class="sub">Si ce compte existe et n'est pas activé, un nouveau lien vient d'être envoyé.</p><a class="btn ghost" href="#/login" style="text-decoration:none">Retour</a></div>`)};
+$('#f').onsubmit=async e=>{e.preventDefault();const v=$('#identifier').value.trim(),p=$('#password').value;if(!v||!p)return login({err:'Saisis ton identifiant et ton mot de passe.',v});
+busy('Connexion…');await sleep(700);
+if(force==='ic')return login({err:'Identifiant ou mot de passe incorrect.',v});
+if(force==='au')return login({unverified:true,v});
+if(force==='rl')return limited(()=>login({v}));
+if(force==='net')return login({err:'Connexion impossible. Vérifie ton réseau et réessaie.',v});
+user=v.includes('@')?v.split('@')[0]:v;location.hash='/';}}
+function home(){view(`<div class="home"><nav class="rail" aria-label="Serveurs"><i></i><i></i></nav><aside class="side"><img src="racconnect-sur-fond-sombre.png" alt="Racconnect" style="height:28px;width:auto;align-self:flex-start;margin-bottom:16px"><strong>Messages</strong><p class="hint">Aucune conversation.</p><div class="me"><div class="av">${user[0].toUpperCase()}<b></b></div><div style="flex:1"><div style="font-weight:600">${user}</div><div class="hint" style="margin:0">En ligne</div></div><button class="link" id="out" style="font-size:13px">Déconnexion</button></div></aside><section class="feed"><div><h2>Bienvenue, ${user}</h2><p>Tes conversations apparaîtront ici.</p></div></section></div>`);
+$('#out').onclick=async()=>{$('#out').textContent='…';await sleep(500);location.hash='/login';};}
+document.addEventListener('click',e=>{const id=e.target.dataset.show;if(id){const i=$('#'+id);i.type=i.type==='password'?'text':'password';e.target.textContent=i.type==='password'?'Afficher':'Masquer';}});
+function route(){const h=location.hash.slice(1)||'/';if(h.startsWith('/register'))register();else if(h.startsWith('/verify-email'))verify();else if(h.startsWith('/login'))login({expired:h.includes('expired')});else home();}
+addEventListener('hashchange',route);route();
+</script></body></html>
