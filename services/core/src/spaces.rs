@@ -1,0 +1,217 @@
+//! Espaces : création d'un groupe, liste et lecture (AD-37, AD-40, AD-45). Un non-membre reçoit
+//! `404` avant tout autre contrôle (INV-2).
+
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use common::{ApiJson, AuthUser, Problem, ProblemCode};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use crate::{
+    conversations::{internal, not_found},
+    delivery::Deliveries,
+    pairs::Pair,
+    profiles,
+    state::AppState,
+};
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/groups", post(create_group))
+        .route("/spaces", get(list_spaces))
+        .route("/spaces/{space_id}", get(get_space))
+}
+
+fn validation(field: &str) -> Problem {
+    Problem::new(ProblemCode::ValidationFailed).with_field_error(field, "invalid")
+}
+
+/// Les espaces `ids`, au format `space`, dans l'ordre de création (`spaces.id`, UUIDv7).
+pub(crate) async fn space_json(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+) -> Result<Vec<Value>, Problem> {
+    let rows = sqlx::query(
+        "SELECT s.id, s.kind, s.name, s.icon_file_id, s.background_file_id, \
+                c.id AS conversation_id, g.admin_id, g.add_policy, \
+                (SELECT count(*) FROM members m WHERE m.space_id = s.id) AS member_count \
+         FROM spaces s JOIN groups g ON g.space_id = s.id \
+         JOIN conversations c ON c.space_id = s.id \
+         WHERE s.id = ANY($1) ORDER BY s.id",
+    )
+    .bind(ids)
+    .fetch_all(conn)
+    .await
+    .map_err(internal)?;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            json!({
+                "space_id": r.get::<Uuid, _>("id"),
+                "kind": r.get::<String, _>("kind"),
+                "name": r.get::<Option<String>, _>("name"),
+                "icon_file_id": r.get::<Option<Uuid>, _>("icon_file_id"),
+                "background_file_id": r.get::<Option<Uuid>, _>("background_file_id"),
+                "conversation_id": r.get::<Uuid, _>("conversation_id"),
+                "member_count": r.get::<i64, _>("member_count"),
+                "group": {
+                    "admin_id": r.get::<Uuid, _>("admin_id"),
+                    "add_policy": r.get::<String, _>("add_policy"),
+                },
+            })
+        })
+        .collect())
+}
+
+#[derive(Deserialize)]
+struct CreateBody {
+    member_ids: Vec<Uuid>,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+/// Nom rogné, de 1 à `max` valeurs scalaires ; `None` : pas de nom.
+fn check_name(name: Option<&str>, max: usize) -> Result<Option<String>, Problem> {
+    let Some(name) = name else { return Ok(None) };
+    let name = name.trim();
+    if name.is_empty() || name.contains('\0') || name.chars().count() > max {
+        return Err(validation("name"));
+    }
+    Ok(Some(name.to_owned()))
+}
+
+/// `POST /groups`.
+async fn create_group(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    ApiJson(body): ApiJson<CreateBody>,
+) -> Result<Response, Problem> {
+    let me = auth.user_id;
+    let max_members = state.config.group_max_members;
+    if body.member_ids.is_empty() || body.member_ids.len() > max_members.saturating_sub(1) {
+        return Err(validation("member_ids"));
+    }
+    let mut members = body.member_ids.clone();
+    members.sort();
+    if members.windows(2).any(|w| w[0] == w[1]) {
+        return Err(validation("member_ids"));
+    }
+    if members.contains(&me) {
+        return Err(Problem::new(ProblemCode::CannotTargetSelf));
+    }
+    let name = check_name(body.name.as_deref(), state.config.space_name_max_chars)?;
+
+    let mut tx = state.pool.begin().await.map_err(internal)?;
+    // Même ordre que `open_dm` : verrous de paire triés, copie de l'acteur, copies des cibles.
+    let mut pairs: Vec<Pair> = members.iter().map(|m| Pair::new(me, *m)).collect();
+    pairs.sort_by_key(|p| (p.low, p.high));
+    for pair in pairs {
+        pair.lock(&mut tx).await?;
+    }
+    profiles::lock_actor(&mut tx, me).await?;
+    for member in &members {
+        profiles::lock_target(&mut tx, *member).await?;
+    }
+    let friends: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM friendships f WHERE f.status = 'accepted' AND \
+         ((f.user_low = $1 AND f.user_high = ANY($2)) OR (f.user_high = $1 AND f.user_low = ANY($2)))",
+    )
+    .bind(me)
+    .bind(&members)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(internal)?;
+    if friends != members.len() as i64 {
+        return Err(Problem::new(ProblemCode::MemberAddRefused));
+    }
+
+    let space_id = Uuid::now_v7();
+    sqlx::query("INSERT INTO spaces (id, kind, name) VALUES ($1, 'group', $2)")
+        .bind(space_id)
+        .bind(&name)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    sqlx::query(
+        "INSERT INTO groups (space_id, admin_id, add_policy) VALUES ($1, $2, 'admin_only')",
+    )
+    .bind(space_id)
+    .bind(me)
+    .execute(&mut *tx)
+    .await
+    .map_err(internal)?;
+    let mut everyone = members.clone();
+    everyone.push(me);
+    sqlx::query("INSERT INTO members (space_id, user_id) SELECT $1, unnest($2::uuid[])")
+        .bind(space_id)
+        .bind(&everyone)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    sqlx::query("INSERT INTO conversations (id, kind, space_id) VALUES ($1, 'group', $2)")
+        .bind(Uuid::now_v7())
+        .bind(space_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    let space = space_json(&mut tx, &[space_id])
+        .await?
+        .pop()
+        .ok_or_else(|| Problem::internal("espace créé introuvable"))?;
+    tx.commit().await.map_err(internal)?;
+
+    let mut deliveries = Deliveries::default();
+    for user in &everyone {
+        deliveries.push(*user, "space.updated", json!({ "space": space }));
+    }
+    deliveries.publish(&state.nats).await;
+    Ok((StatusCode::CREATED, Json(space)).into_response())
+}
+
+/// `GET /spaces`.
+async fn list_spaces(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> Result<Json<Value>, Problem> {
+    let ids: Vec<Uuid> = sqlx::query_scalar("SELECT space_id FROM members WHERE user_id = $1")
+        .bind(auth.user_id)
+        .fetch_all(&state.pool)
+        .await
+        .map_err(internal)?;
+    let mut conn = state.pool.acquire().await.map_err(internal)?;
+    let spaces = space_json(&mut conn, &ids).await?;
+    Ok(Json(json!({ "spaces": spaces })))
+}
+
+/// `GET /spaces/{space_id}` : identifiant illisible ou hors appartenance, `404`.
+async fn get_space(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(raw): Path<String>,
+) -> Result<Json<Value>, Problem> {
+    let space_id: Uuid = raw.parse().map_err(|_| not_found())?;
+    let member: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM members WHERE space_id = $1 AND user_id = $2)",
+    )
+    .bind(space_id)
+    .bind(auth.user_id)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(internal)?;
+    if !member {
+        return Err(not_found());
+    }
+    let mut conn = state.pool.acquire().await.map_err(internal)?;
+    let space = space_json(&mut conn, &[space_id])
+        .await?
+        .pop()
+        .ok_or_else(not_found)?;
+    Ok(Json(space))
+}
