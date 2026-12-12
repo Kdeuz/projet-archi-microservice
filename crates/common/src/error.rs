@@ -37,6 +37,7 @@ pub enum ProblemCode {
     MessageTooLong,
     MessageEmpty,
     IdempotencyKeyRequired,
+    MemberAddRefused,
 }
 
 impl ProblemCode {
@@ -70,6 +71,7 @@ impl ProblemCode {
             Self::MessageTooLong => "message_too_long",
             Self::MessageEmpty => "message_empty",
             Self::IdempotencyKeyRequired => "idempotency_key_required",
+            Self::MemberAddRefused => "member_add_refused",
         }
     }
 
@@ -94,7 +96,8 @@ impl ProblemCode {
             | Self::Forbidden
             | Self::DmRefused
             | Self::FriendRequestRefused
-            | Self::NotAuthor => StatusCode::FORBIDDEN,
+            | Self::NotAuthor
+            | Self::MemberAddRefused => StatusCode::FORBIDDEN,
             Self::IdempotencyKeyRequired => StatusCode::BAD_REQUEST,
             Self::LinkInvalid | Self::ExportUnavailable => StatusCode::GONE,
             Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
@@ -134,6 +137,7 @@ impl ProblemCode {
             Self::MessageTooLong => "Message too long",
             Self::MessageEmpty => "Message empty",
             Self::IdempotencyKeyRequired => "Idempotency key required",
+            Self::MemberAddRefused => "Member add refused",
         }
     }
 }

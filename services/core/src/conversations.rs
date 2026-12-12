@@ -30,13 +30,21 @@ pub(crate) fn internal(e: sqlx::Error) -> Problem {
     Problem::internal(e)
 }
 
+/// Nature de la conversation vue par `me`.
+#[derive(Debug, Clone, Copy)]
+pub enum Scope {
+    /// MP ; l'autre participant vaut `None` quand son compte est supprimé.
+    Dm { other: Option<Uuid> },
+    /// Conversation d'un groupe : l'accès est l'appartenance à l'espace.
+    Group { space_id: Uuid },
+}
+
 /// Participation de `me` à une conversation. Toute route de conversation commence par là.
 #[derive(Debug, Clone, Copy)]
 pub struct Access {
     pub conversation_id: Uuid,
     pub me: Uuid,
-    /// L'autre participant ; `None` quand son compte est supprimé.
-    pub other: Option<Uuid>,
+    pub scope: Scope,
 }
 
 impl Access {
@@ -48,30 +56,84 @@ impl Access {
 
     /// Comme `load`, pour un identifiant déjà lu (signaux reçus de NATS).
     pub async fn of(pool: &PgPool, conversation_id: Uuid, me: Uuid) -> Result<Self, Problem> {
-        let row =
-            sqlx::query("SELECT user_low, user_high FROM dm_pairs WHERE conversation_id = $1")
-                .bind(conversation_id)
-                .fetch_optional(pool)
-                .await
-                .map_err(internal)?
-                .ok_or_else(not_found)?;
-        let (low, high): (Option<Uuid>, Option<Uuid>) = (row.get("user_low"), row.get("user_high"));
-        let other = if low == Some(me) {
-            high
-        } else if high == Some(me) {
-            low
+        let row = sqlx::query(
+            "SELECT c.space_id, d.user_low, d.user_high FROM conversations c \
+             LEFT JOIN dm_pairs d ON d.conversation_id = c.id WHERE c.id = $1",
+        )
+        .bind(conversation_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(internal)?
+        .ok_or_else(not_found)?;
+        let space_id: Option<Uuid> = row.get("space_id");
+        let scope = if let Some(space_id) = space_id {
+            if !is_member(pool, space_id, me).await? {
+                return Err(not_found());
+            }
+            Scope::Group { space_id }
         } else {
-            return Err(not_found());
+            let (low, high): (Option<Uuid>, Option<Uuid>) =
+                (row.get("user_low"), row.get("user_high"));
+            let other = if low == Some(me) {
+                high
+            } else if high == Some(me) {
+                low
+            } else {
+                return Err(not_found());
+            };
+            Scope::Dm { other }
         };
         Ok(Self {
             conversation_id,
             me,
-            other,
+            scope,
         })
     }
 
+    /// L'autre participant d'un MP.
+    pub fn other(&self) -> Option<Uuid> {
+        match self.scope {
+            Scope::Dm { other } => other,
+            Scope::Group { .. } => None,
+        }
+    }
+
+    /// Paire d'un MP dont l'autre compte existe ; jamais pour un groupe.
     pub fn pair(&self) -> Option<Pair> {
-        self.other.map(|o| Pair::new(self.me, o))
+        self.other().map(|o| Pair::new(self.me, o))
+    }
+
+    pub fn space_id(&self) -> Option<Uuid> {
+        match self.scope {
+            Scope::Group { space_id } => Some(space_id),
+            Scope::Dm { .. } => None,
+        }
+    }
+}
+
+async fn is_member(pool: &PgPool, space_id: Uuid, user: Uuid) -> Result<bool, Problem> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM members WHERE space_id = $1 AND user_id = $2)")
+        .bind(space_id)
+        .bind(user)
+        .fetch_one(pool)
+        .await
+        .map_err(internal)
+}
+
+/// Destinataires des trames : MP, les deux participants ; groupe, les membres lus sur `conn`.
+pub(crate) async fn recipients(
+    conn: &mut PgConnection,
+    access: &Access,
+) -> Result<Vec<Uuid>, Problem> {
+    match access.scope {
+        Scope::Dm { other } => Ok(std::iter::once(access.me).chain(other).collect()),
+        Scope::Group { space_id } => {
+            sqlx::query_scalar("SELECT user_id FROM members WHERE space_id = $1 ORDER BY user_id")
+                .bind(space_id)
+                .fetch_all(conn)
+                .await
+                .map_err(internal)
+        }
     }
 }
 
@@ -186,15 +248,19 @@ async fn list_conversations(
 ) -> Result<Json<Value>, Problem> {
     let me = auth.user_id;
     let rows = sqlx::query(
-        "SELECT c.id, c.seq, \
+        "SELECT c.id, c.seq, c.kind, c.space_id, \
                 CASE WHEN d.user_low = $1 THEN d.user_high ELSE d.user_low END AS peer_id, \
                 p.username, p.avatar_file_id, \
                 EXISTS (SELECT 1 FROM friendships f WHERE f.user_low = d.user_low \
                         AND f.user_high = d.user_high AND f.status = 'accepted') AS accepted \
-         FROM dm_pairs d JOIN conversations c ON c.id = d.conversation_id \
+         FROM conversations c LEFT JOIN dm_pairs d ON d.conversation_id = c.id \
          LEFT JOIN profile_copies p ON p.user_id = \
              CASE WHEN d.user_low = $1 THEN d.user_high ELSE d.user_low END \
-         WHERE d.user_low = $1 OR d.user_high = $1 \
+         WHERE c.id IN (SELECT conversation_id FROM dm_pairs WHERE user_low = $1 \
+                        UNION ALL SELECT conversation_id FROM dm_pairs WHERE user_high = $1 \
+                        UNION ALL SELECT gc.id FROM members mm JOIN conversations gc \
+                            ON gc.space_id = mm.space_id AND gc.kind = 'group' \
+                            WHERE mm.user_id = $1) \
          ORDER BY COALESCE((SELECT max(m.created_at) FROM messages m WHERE m.conversation_id = c.id), \
                            c.created_at) DESC, c.id",
     )
@@ -233,9 +299,53 @@ async fn list_conversations(
             .or_default()
             .push((m.get("user_id"), m.get("last_read_seq")));
     }
+    let space_ids: Vec<Uuid> = rows
+        .iter()
+        .filter_map(|r| r.get::<Option<Uuid>, _>("space_id"))
+        .collect();
+    let member_rows = sqlx::query(
+        "SELECT space_id, user_id FROM members WHERE space_id = ANY($1) ORDER BY space_id, user_id",
+    )
+    .bind(&space_ids)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(internal)?;
+    let mut members_by_space: std::collections::HashMap<Uuid, Vec<Uuid>> =
+        std::collections::HashMap::new();
+    for m in &member_rows {
+        members_by_space
+            .entry(m.get("space_id"))
+            .or_default()
+            .push(m.get("user_id"));
+    }
     let mut conversations = Vec::with_capacity(rows.len());
     for r in &rows {
         let id: Uuid = r.get("id");
+        if let Some(space_id) = r.get::<Option<Uuid>, _>("space_id") {
+            let positions: std::collections::HashMap<Uuid, i64> = markers_by_conversation
+                .get(&id)
+                .into_iter()
+                .flatten()
+                .copied()
+                .collect();
+            let read_markers: Vec<Value> = members_by_space
+                .get(&space_id)
+                .into_iter()
+                .flatten()
+                .map(|user| {
+                    json!({ "user_id": user, "last_read_seq": positions.get(user).copied().unwrap_or(0) })
+                })
+                .collect();
+            conversations.push(json!({
+                "conversation_id": id,
+                "kind": "group",
+                "space_id": space_id,
+                "seq": r.get::<i64, _>("seq"),
+                "last_message": last_by_conversation.get(&id).cloned(),
+                "read_markers": read_markers,
+            }));
+            continue;
+        }
         let peer_id: Option<Uuid> = r.get("peer_id");
         let last = last_by_conversation.get(&id).cloned();
         let accepted: bool = r.get("accepted");

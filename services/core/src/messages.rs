@@ -18,7 +18,9 @@ use sqlx::{PgConnection, Postgres, Row, Transaction};
 use uuid::Uuid;
 
 use crate::{
-    conversations::{Access, friends, internal, message_columns, message_json, not_found},
+    conversations::{
+        Access, Scope, friends, internal, message_columns, message_json, not_found, recipients,
+    },
     delivery::Deliveries,
     profiles,
     state::AppState,
@@ -65,21 +67,52 @@ fn check_content(content: &str, max: usize) -> Result<(), Problem> {
     Ok(())
 }
 
-/// Transaction d'écriture : verrou de paire (si l'autre existe), puis copie de l'acteur.
+/// Transaction d'écriture. MP : verrou de paire (si l'autre existe), puis copie de l'acteur.
+/// Groupe : ligne `spaces` en `FOR SHARE`, copie de l'acteur, puis appartenance relue (AD-39).
 pub(crate) async fn begin(
     state: &AppState,
     access: &Access,
 ) -> Result<Transaction<'static, Postgres>, Problem> {
     let mut tx = state.pool.begin().await.map_err(internal)?;
-    if let Some(pair) = access.pair() {
-        pair.lock(&mut tx).await?;
+    match access.scope {
+        Scope::Dm { .. } => {
+            if let Some(pair) = access.pair() {
+                pair.lock(&mut tx).await?;
+            }
+            profiles::lock_actor(&mut tx, access.me).await?;
+        }
+        Scope::Group { space_id } => {
+            let locked: Option<Uuid> =
+                sqlx::query_scalar("SELECT id FROM spaces WHERE id = $1 FOR SHARE")
+                    .bind(space_id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(internal)?;
+            if locked.is_none() {
+                return Err(not_found());
+            }
+            profiles::lock_actor(&mut tx, access.me).await?;
+            let member: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM members WHERE space_id = $1 AND user_id = $2)",
+            )
+            .bind(space_id)
+            .bind(access.me)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(internal)?;
+            if !member {
+                return Err(not_found());
+            }
+        }
     }
-    profiles::lock_actor(&mut tx, access.me).await?;
     Ok(tx)
 }
 
 /// Amitié acceptée requise (AD-31) : sans autre participant, jamais.
 async fn require_friends(tx: &mut PgConnection, access: &Access) -> Result<(), Problem> {
+    if matches!(access.scope, Scope::Group { .. }) {
+        return Ok(());
+    }
     match access.pair() {
         Some(pair) if friends(tx, pair).await? => Ok(()),
         _ => Err(Problem::new(ProblemCode::DmRefused)),
@@ -106,10 +139,18 @@ async fn fetch_message(tx: &mut PgConnection, id: Uuid) -> Result<Value, Problem
     Ok(message_json(&row))
 }
 
-/// `kind` (`message.created` ou `message.updated`) aux deux participants, après le commit.
-async fn publish(state: &AppState, access: &Access, kind: &str, seq: i64, message: &Value) {
+/// `kind` (`message.created` ou `message.updated`) aux destinataires lus dans la transaction,
+/// après le commit.
+async fn publish(
+    state: &AppState,
+    access: &Access,
+    users: Vec<Uuid>,
+    kind: &str,
+    seq: i64,
+    message: &Value,
+) {
     let mut deliveries = Deliveries::default();
-    for user in std::iter::once(access.me).chain(access.other) {
+    for user in users {
         deliveries.push(
             user,
             kind,
@@ -168,8 +209,9 @@ async fn send(
     .await
     .map_err(internal)?;
     let message = fetch_message(&mut tx, id).await?;
+    let users = recipients(&mut tx, &access).await?;
     tx.commit().await.map_err(internal)?;
-    publish(&state, &access, "message.created", seq, &message).await;
+    publish(&state, &access, users, "message.created", seq, &message).await;
     Ok((StatusCode::CREATED, Json(message)).into_response())
 }
 
@@ -223,8 +265,9 @@ async fn edit(
     .await
     .map_err(internal)?;
     let message = fetch_message(&mut tx, id).await?;
+    let users = recipients(&mut tx, &access).await?;
     tx.commit().await.map_err(internal)?;
-    publish(&state, &access, "message.updated", seq, &message).await;
+    publish(&state, &access, users, "message.updated", seq, &message).await;
     Ok(Json(message))
 }
 
@@ -254,8 +297,9 @@ async fn delete(
     .await
     .map_err(internal)?;
     let message = fetch_message(&mut tx, id).await?;
+    let users = recipients(&mut tx, &access).await?;
     tx.commit().await.map_err(internal)?;
-    publish(&state, &access, "message.updated", seq, &message).await;
+    publish(&state, &access, users, "message.updated", seq, &message).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

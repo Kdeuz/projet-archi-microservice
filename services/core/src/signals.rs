@@ -18,7 +18,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::{
-    conversations::{Access, friends, internal},
+    conversations::{Access, Scope, friends, internal, recipients},
     delivery::Deliveries,
     messages::begin,
     state::AppState,
@@ -82,9 +82,17 @@ async fn set_read_marker(
     .fetch_one(&mut *tx)
     .await
     .map_err(internal)?;
-    let peer_sees = match access.pair() {
-        Some(pair) => friends(&mut tx, pair).await?,
-        None => false,
+    let users: Vec<Uuid> = match access.scope {
+        Scope::Group { .. } => recipients(&mut tx, &access).await?,
+        Scope::Dm { other } => {
+            let peer_sees = match access.pair() {
+                Some(pair) => friends(&mut tx, pair).await?,
+                None => false,
+            };
+            std::iter::once(access.me)
+                .chain(other.filter(|_| peer_sees))
+                .collect()
+        }
     };
     tx.commit().await.map_err(internal)?;
     if new > old {
@@ -94,9 +102,8 @@ async fn set_read_marker(
             "last_read_seq": new,
         });
         let mut deliveries = Deliveries::default();
-        deliveries.push(access.me, "read_marker.updated", data.clone());
-        if let (true, Some(other)) = (peer_sees, access.other) {
-            deliveries.push(other, "read_marker.updated", data);
+        for user in users {
+            deliveries.push(user, "read_marker.updated", data.clone());
         }
         deliveries.publish(&state.nats).await;
     }
@@ -140,24 +147,37 @@ async fn deliver_typing(
     let Ok(access) = Access::of(pool, typing.conversation_id, typing.user_id).await else {
         return Ok(());
     };
-    let (Some(other), Some(pair)) = (access.other, access.pair()) else {
-        return Ok(());
-    };
     let mut conn = pool.acquire().await?;
-    match friends(&mut conn, pair).await {
-        Ok(true) => {}
-        Ok(false) => return Ok(()),
-        Err(_) => {
-            tracing::warn!("amitié illisible, typing.started écarté");
-            return Ok(());
+    let targets: Vec<Uuid> = match access.scope {
+        Scope::Group { .. } => match recipients(&mut conn, &access).await {
+            Ok(users) => users.into_iter().filter(|u| *u != access.me).collect(),
+            Err(_) => {
+                tracing::warn!("membres illisibles, typing.started écarté");
+                return Ok(());
+            }
+        },
+        Scope::Dm { other } => {
+            let (Some(other), Some(pair)) = (other, access.pair()) else {
+                return Ok(());
+            };
+            match friends(&mut conn, pair).await {
+                Ok(true) => vec![other],
+                Ok(false) => return Ok(()),
+                Err(_) => {
+                    tracing::warn!("amitié illisible, typing.started écarté");
+                    return Ok(());
+                }
+            }
         }
-    }
+    };
     let mut deliveries = Deliveries::default();
-    deliveries.push(
-        other,
-        "typing.started",
-        json!({ "conversation_id": access.conversation_id, "user_id": access.me }),
-    );
+    for user in targets {
+        deliveries.push(
+            user,
+            "typing.started",
+            json!({ "conversation_id": access.conversation_id, "user_id": access.me }),
+        );
+    }
     deliveries.publish(nats).await;
     Ok(())
 }
