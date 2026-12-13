@@ -4,6 +4,7 @@
 use axum::{Router, routing::get};
 use common::{Problem, ProblemCode};
 
+pub mod audit;
 pub mod blocks;
 pub mod config;
 pub mod conversations;

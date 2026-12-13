@@ -1,4 +1,5 @@
-//! Messages d'un MP : envoi, édition, suppression, historique, rattrapage (AD-29 à AD-31, AD-36).
+//! Messages d'un MP ou d'un groupe : envoi, édition, suppression, retrait par l'administrateur
+//! (AD-41, AD-42), historique, rattrapage (AD-29 à AD-31, AD-36).
 //! Toute écriture prend le verrou de la paire, puis la copie de l'acteur, puis applique les
 //! règles ; `seq` ne bouge que par `UPDATE conversations … RETURNING seq` dans cette transaction.
 //! Les trames partent après le commit.
@@ -9,7 +10,7 @@ use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::{get, patch},
+    routing::{get, patch, post},
 };
 use common::{ApiQuery, AuthUser, Problem, ProblemCode};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -18,11 +19,12 @@ use sqlx::{PgConnection, Postgres, Row, Transaction};
 use uuid::Uuid;
 
 use crate::{
+    audit,
     conversations::{
         Access, Scope, friends, internal, message_columns, message_json, not_found, recipients,
     },
     delivery::Deliveries,
-    profiles,
+    profiles, spaces,
     state::AppState,
 };
 
@@ -36,6 +38,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/conversations/{conversation_id}/messages/{message_id}",
             patch(edit).delete(delete),
+        )
+        .route(
+            "/conversations/{conversation_id}/messages/{message_id}/removal",
+            post(remove),
         )
 }
 
@@ -247,6 +253,9 @@ async fn edit(
     if author != Some(access.me) {
         return Err(Problem::new(ProblemCode::NotAuthor));
     }
+    if message_state == "removed" {
+        return Err(Problem::new(ProblemCode::MessageRemoved));
+    }
     if message_state == "deleted" {
         return Err(Problem::new(ProblemCode::MessageDeleted));
     }
@@ -283,6 +292,9 @@ async fn delete(
     if author != Some(access.me) {
         return Err(Problem::new(ProblemCode::NotAuthor));
     }
+    if message_state == "removed" {
+        return Err(Problem::new(ProblemCode::MessageRemoved));
+    }
     if message_state == "deleted" {
         return Ok(StatusCode::NO_CONTENT);
     }
@@ -296,6 +308,52 @@ async fn delete(
     .execute(&mut *tx)
     .await
     .map_err(internal)?;
+    let message = fetch_message(&mut tx, id).await?;
+    let users = recipients(&mut tx, &access).await?;
+    tx.commit().await.map_err(internal)?;
+    publish(&state, &access, users, "message.updated", seq, &message).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /conversations/{id}/messages/{message_id}/removal` : l'administrateur du groupe retire un
+/// message. Contenu effacé, `seq` avancé et ligne d'audit dans une seule transaction (INV-8).
+async fn remove(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((conversation_id, message_id)): Path<(String, String)>,
+) -> Result<StatusCode, Problem> {
+    let access = Access::load(&state.pool, &conversation_id, auth.user_id).await?;
+    let Scope::Group { space_id } = access.scope else {
+        return Err(Problem::new(ProblemCode::PermissionDenied));
+    };
+    let mut tx = begin(&state, &access).await?;
+    spaces::require_admin(&mut tx, space_id, access.me).await?;
+    let (id, _author, message_state) = lock_message(&mut tx, &access, &message_id).await?;
+    if message_state == "removed" {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    if message_state == "deleted" {
+        return Err(Problem::new(ProblemCode::MessageDeleted));
+    }
+    let seq = bump_seq(&mut tx, access.conversation_id).await?;
+    sqlx::query(
+        "UPDATE messages SET content = NULL, state = 'removed', removed_at = now(), last_change_seq = $2 \
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(seq)
+    .execute(&mut *tx)
+    .await
+    .map_err(internal)?;
+    audit::record(
+        &mut tx,
+        space_id,
+        access.me,
+        "message.removed",
+        None,
+        Some(id),
+    )
+    .await?;
     let message = fetch_message(&mut tx, id).await?;
     let users = recipients(&mut tx, &access).await?;
     tx.commit().await.map_err(internal)?;

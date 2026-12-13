@@ -150,12 +150,12 @@ pub(crate) async fn friends(tx: &mut PgConnection, pair: Pair) -> Result<bool, P
     .map_err(internal)
 }
 
-/// Colonnes d'un message, à lire avec `message_json`. Le contenu d'un message supprimé est
+/// Colonnes d'un message, à lire avec `message_json`. Le contenu d'un message supprimé ou retiré est
 /// forcé à `NULL` même si la contrainte de la table l'interdit déjà (INV-7).
 pub(crate) fn message_columns(alias: &str) -> String {
     format!(
         "{a}.id, {a}.conversation_id, {a}.seq, {a}.last_change_seq, {a}.author_id, {a}.state, \
-         CASE WHEN {a}.state = 'deleted' THEN NULL ELSE {a}.content END AS content, \
+         CASE WHEN {a}.state IN ('deleted', 'removed') THEN NULL ELSE {a}.content END AS content, \
          {c} AS created_at, {e} AS edited_at, {d} AS deleted_at",
         a = alias,
         c = ts(&format!("{alias}.created_at")),
@@ -166,7 +166,7 @@ pub(crate) fn message_columns(alias: &str) -> String {
 
 pub(crate) fn message_json(row: &PgRow) -> Value {
     let state: String = row.get("state");
-    let content: Option<String> = if state == "deleted" {
+    let content: Option<String> = if state == "deleted" || state == "removed" {
         None
     } else {
         row.get("content")
