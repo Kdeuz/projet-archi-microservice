@@ -19,6 +19,7 @@ pub mod pairs;
 pub mod presence;
 pub mod probe;
 pub mod profiles;
+pub mod settings;
 pub mod signals;
 pub mod spaces;
 pub mod state;

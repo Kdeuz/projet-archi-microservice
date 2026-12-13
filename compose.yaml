@@ -104,7 +104,7 @@ services:
       NATS_URL: nats://nats:4222
       FILES_DIR: /data/files
       IDENTITY_JWT_PUBLIC_KEYS: ${IDENTITY_JWT_PUBLIC_KEYS:?générer une clé, voir .env.example}
-      MEDIA_TICKET_PUBLIC_KEYS: ${MEDIA_TICKET_PUBLIC_KEYS:-${IDENTITY_JWT_PUBLIC_KEYS}}
+      MEDIA_TICKET_PUBLIC_KEYS: ${MEDIA_TICKET_PUBLIC_KEYS:-${IDENTITY_JWT_PUBLIC_KEYS},${CORE_MEDIA_TICKET_PUBLIC_KEYS}}
       RUST_LOG: ${RUST_LOG:-info}
     volumes:
       - media-files:/data/files
@@ -131,6 +131,9 @@ services:
       BIND_ADDR: 0.0.0.0:8080
       NATS_URL: nats://nats:4222
       IDENTITY_JWT_PUBLIC_KEYS: ${IDENTITY_JWT_PUBLIC_KEYS:?générer une clé, voir .env.example}
+      CORE_MEDIA_TICKET_PRIVATE_KEY: ${CORE_MEDIA_TICKET_PRIVATE_KEY:?générer une clé, voir .env.example}
+      CORE_MEDIA_TICKET_KID: ${CORE_MEDIA_TICKET_KID:-core-1}
+      MEDIA_UPLOAD_TICKET_TTL_SECONDS: ${MEDIA_UPLOAD_TICKET_TTL_SECONDS:-300}
       RUST_LOG: ${RUST_LOG:-info}
     depends_on:
       postgres:

@@ -43,6 +43,18 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         config.outbox_published_retention,
     ));
     tokio::spawn(common::consumer::run(
+        jetstream.clone(),
+        "CORE".to_owned(),
+        "media".to_owned(),
+        vec!["core.file.released".to_owned()],
+        pool.clone(),
+        events::Handler {
+            files_dir: config.files_dir.clone(),
+            store: store.clone(),
+        },
+        common::consumer::BACKOFF,
+    ));
+    tokio::spawn(common::consumer::run(
         jetstream,
         "IDENTITY".to_owned(),
         "media".to_owned(),

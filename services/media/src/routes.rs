@@ -8,7 +8,7 @@ use axum::{
 };
 use common::{
     AuthUser, Problem, ProblemCode,
-    ticket::{TicketAct, TicketClaims},
+    ticket::{TicketAct, TicketClaims, purpose_allowed},
 };
 use http_body_util::BodyExt;
 use serde::Deserialize;
@@ -24,6 +24,7 @@ pub fn router(state: AppState) -> Router {
         .route("/files", post(upload))
         .route("/files/{file_id}", get(read_file))
         .route("/avatars/{file_id}", get(read_avatar))
+        .route("/space-images/{file_id}", get(read_space_image))
         .fallback(|| async { Problem::new(ProblemCode::NotFound) })
         .with_state(state)
 }
@@ -52,6 +53,9 @@ async fn upload(
     else {
         return Err(invalid());
     };
+    if !purpose_allowed(&claims.iss, purpose) {
+        return Err(invalid());
+    }
     let already: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM used_tickets WHERE jti = $1)")
             .bind(claims.jti)
@@ -191,13 +195,34 @@ async fn store(
 
 /// `GET /avatars/{file_id}` : jeton d'accès requis ; tout autre but que `avatar` répond `404`.
 async fn read_avatar(
-    State(state): State<AppState>,
-    _auth: AuthUser,
+    state: State<AppState>,
+    auth: AuthUser,
     Path(file_id): Path<Uuid>,
 ) -> Result<Response, Problem> {
+    read_image(state, auth, file_id, &["avatar"]).await
+}
+
+/// `GET /space-images/{file_id}` : jeton d'accès requis ; tout autre but que `space_icon` ou
+/// `space_background` répond `404` (AD-43).
+async fn read_space_image(
+    state: State<AppState>,
+    auth: AuthUser,
+    Path(file_id): Path<Uuid>,
+) -> Result<Response, Problem> {
+    read_image(state, auth, file_id, &["space_icon", "space_background"]).await
+}
+
+async fn read_image(
+    State(state): State<AppState>,
+    _auth: AuthUser,
+    file_id: Uuid,
+    purposes: &[&str],
+) -> Result<Response, Problem> {
     let not_found = || Problem::new(ProblemCode::NotFound);
-    let row = sqlx::query("SELECT content_type FROM files WHERE id = $1 AND purpose = 'avatar'")
+    let purposes: Vec<String> = purposes.iter().map(|p| (*p).to_owned()).collect();
+    let row = sqlx::query("SELECT content_type FROM files WHERE id = $1 AND purpose = ANY($2)")
         .bind(file_id)
+        .bind(&purposes)
         .fetch_optional(&state.pool)
         .await
         .map_err(Problem::internal)?

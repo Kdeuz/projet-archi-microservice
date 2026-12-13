@@ -31,10 +31,17 @@ pub fn routes() -> Router<AppState> {
         .route("/groups/{space_id}", patch(update_group))
         .route("/groups/{space_id}/admin", put(transfer_admin))
         .route("/spaces", get(list_spaces))
-        .route("/spaces/{space_id}", get(get_space))
+        .route(
+            "/spaces/{space_id}",
+            get(get_space).patch(crate::settings::update_space),
+        )
+        .route(
+            "/spaces/{space_id}/image-upload-tickets",
+            post(crate::settings::create_image_ticket),
+        )
 }
 
-fn validation(field: &str) -> Problem {
+pub(crate) fn validation(field: &str) -> Problem {
     Problem::new(ProblemCode::ValidationFailed).with_field_error(field, "invalid")
 }
 
@@ -101,7 +108,7 @@ struct CreateBody {
 }
 
 /// Nom rogné, de 1 à `max` valeurs scalaires ; `None` : pas de nom.
-fn check_name(name: Option<&str>, max: usize) -> Result<Option<String>, Problem> {
+pub(crate) fn check_name(name: Option<&str>, max: usize) -> Result<Option<String>, Problem> {
     let Some(name) = name else { return Ok(None) };
     let name = name.trim();
     if name.is_empty() || name.contains('\0') || name.chars().count() > max {

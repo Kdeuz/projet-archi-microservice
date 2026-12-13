@@ -9,6 +9,12 @@ pub struct Config {
     pub nats_url: String,
     /// `kid1=<clé publique brute en base64>,...` : vérifie les jetons d'accès.
     pub identity_jwt_public_keys: String,
+    /// Clé privée Ed25519 des billets de média, PKCS#8 DER en base64.
+    pub media_ticket_private_key: String,
+    pub media_ticket_kid: String,
+    pub media_upload_ticket_ttl: Duration,
+    pub space_icon_max_bytes: u64,
+    pub space_background_max_bytes: u64,
     pub outbox_poll_interval: Duration,
     pub outbox_published_retention: Duration,
     /// Attente de la réponse à `rpc.gateway.presence.query`.
@@ -53,6 +59,16 @@ impl Config {
             nats_url: req("NATS_URL")?,
             bind_addr: get("BIND_ADDR").unwrap_or_else(|| "0.0.0.0:8080".into()),
             identity_jwt_public_keys: req("IDENTITY_JWT_PUBLIC_KEYS")?,
+            media_ticket_private_key: req("CORE_MEDIA_TICKET_PRIVATE_KEY")?,
+            media_ticket_kid: get("CORE_MEDIA_TICKET_KID")
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| "core-1".into()),
+            media_upload_ticket_ttl: Duration::from_secs(number(
+                "MEDIA_UPLOAD_TICKET_TTL_SECONDS",
+                300,
+            )?),
+            space_icon_max_bytes: number("SPACE_ICON_MAX_BYTES", 2_097_152)?,
+            space_background_max_bytes: number("SPACE_BACKGROUND_MAX_BYTES", 5_242_880)?,
             outbox_poll_interval: Duration::from_secs(number("OUTBOX_POLL_INTERVAL_SECONDS", 5)?),
             outbox_published_retention: Duration::from_secs(number(
                 "OUTBOX_PUBLISHED_RETENTION_SECONDS",

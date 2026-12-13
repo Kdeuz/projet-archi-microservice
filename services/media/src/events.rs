@@ -51,6 +51,12 @@ struct FileReleased {
     file_id: Uuid,
 }
 
+#[derive(Deserialize)]
+struct CoreFileReleased {
+    file_id: Uuid,
+    owner_id: Uuid,
+}
+
 impl EventHandler for Handler {
     /// Fichiers à effacer du volume après le commit.
     type Done = Vec<Uuid>;
@@ -68,6 +74,18 @@ impl EventHandler for Handler {
                     .fetch_optional(&mut *tx)
                     .await?;
                 Ok(vec![released.file_id])
+            }
+            "core.file.released" => {
+                let released: CoreFileReleased = serde_json::from_value(envelope.data.clone())?;
+                let ids = sqlx::query_scalar(
+                    "DELETE FROM files WHERE id = $1 AND owner_id = $2 \
+                     AND purpose IN ('space_icon', 'space_background') RETURNING id",
+                )
+                .bind(released.file_id)
+                .bind(released.owner_id)
+                .fetch_all(&mut *tx)
+                .await?;
+                Ok(ids)
             }
             "identity.user.deleted" => {
                 let deleted: UserDeleted = serde_json::from_value(envelope.data.clone())?;

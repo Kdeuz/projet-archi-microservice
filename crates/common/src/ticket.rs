@@ -16,6 +16,19 @@ use crate::{
 
 pub const TICKET_AUDIENCE: &str = "media";
 pub const PURPOSE_AVATAR: &str = "avatar";
+pub const PURPOSE_SPACE_ICON: &str = "space_icon";
+pub const PURPOSE_SPACE_BACKGROUND: &str = "space_background";
+pub const ISSUER_IDENTITY: &str = "identity";
+pub const ISSUER_CORE: &str = "core";
+
+/// Finalités qu'un émetteur peut signer (AD-10 amendé) : `identity` l'avatar, `core` les images d'espace.
+pub fn purpose_allowed(issuer: &str, purpose: &str) -> bool {
+    match issuer {
+        ISSUER_IDENTITY => purpose == PURPOSE_AVATAR,
+        ISSUER_CORE => purpose == PURPOSE_SPACE_ICON || purpose == PURPOSE_SPACE_BACKGROUND,
+        _ => false,
+    }
+}
 
 /// Action du billet et ses champs propres (`contract.yaml`, `media_ticket`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -104,6 +117,48 @@ pub fn sign_read(
     ttl_seconds: u64,
 ) -> Result<(String, TicketClaims), Problem> {
     sign(kid, key, issuer, TicketAct::Read { file_id }, ttl_seconds)
+}
+
+/// Clé de signature d'un émetteur de billets (`CORE_MEDIA_TICKET_PRIVATE_KEY`, PKCS#8 DER en base64).
+#[derive(Clone)]
+pub struct TicketSigner {
+    kid: String,
+    key: Arc<EncodingKey>,
+}
+
+impl TicketSigner {
+    pub fn new(kid: String, pkcs8_der_base64: &str) -> Result<Self, String> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let der = STANDARD
+            .decode(pkcs8_der_base64.trim())
+            .map_err(|_| "clé de billet : base64 invalide".to_owned())?;
+        Ok(Self {
+            kid,
+            key: Arc::new(EncodingKey::from_ed_der(&der)),
+        })
+    }
+
+    /// Billet `upload` signé par `issuer`.
+    pub fn sign_upload(
+        &self,
+        issuer: &str,
+        purpose: &str,
+        owner_id: Uuid,
+        max_bytes: u64,
+        types: Vec<String>,
+        ttl_seconds: u64,
+    ) -> Result<(String, TicketClaims), Problem> {
+        sign_upload(
+            &self.kid,
+            &self.key,
+            issuer,
+            purpose,
+            owner_id,
+            max_bytes,
+            types,
+            ttl_seconds,
+        )
+    }
 }
 
 /// Clés publiques des émetteurs par `kid`, lues de `MEDIA_TICKET_PUBLIC_KEYS`.
@@ -197,6 +252,17 @@ mod tests {
         let mut header = Header::new(Algorithm::EdDSA);
         header.kid = Some(kid.to_owned());
         encode(&header, &claims, enc).unwrap()
+    }
+
+    #[test]
+    fn purposes_follow_the_issuer() {
+        assert!(purpose_allowed("identity", "avatar"));
+        assert!(!purpose_allowed("identity", "space_icon"));
+        assert!(purpose_allowed("core", "space_icon"));
+        assert!(purpose_allowed("core", "space_background"));
+        assert!(!purpose_allowed("core", "avatar"));
+        assert!(!purpose_allowed("core", "export"));
+        assert!(!purpose_allowed("other", "avatar"));
     }
 
     #[test]
