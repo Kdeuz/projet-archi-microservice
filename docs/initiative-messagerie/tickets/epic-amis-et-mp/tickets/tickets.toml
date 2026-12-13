@@ -155,6 +155,7 @@ after = [2, 6]
 hitl = false
 risk = "high"
 refine = true
+notes = ["web/src/lib/live.ts (WebSocket /ws, reconnexion, onFrame) existe depuis 2.6 : brancher message.* sur onFrame, et l'appel /changes sur presence.self (connexion prête). friends-panel occupe .feed de home-page : la story 7 y ajoute le passage vers un MP."]
 
 [[entry]]
 id = 8

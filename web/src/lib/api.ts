@@ -54,14 +54,14 @@ export function setSessionLostHandler(f: () => void): void {
   onSessionLost = f;
 }
 
-async function raw(method: string, path: string, body?: unknown): Promise<Response> {
+async function raw(method: string, url: string, body?: unknown): Promise<Response> {
   const init: RequestInit = { method, credentials: 'same-origin', headers: {} };
   if (body !== undefined) {
     (init.headers as Record<string, string>)['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body);
   }
   try {
-    return await doFetch(BASE + path, init);
+    return await doFetch(url, init);
   } catch {
     throw new NetworkError();
   }
@@ -86,7 +86,7 @@ async function toError(res: Response): Promise<ApiError> {
 }
 
 async function refresh(): Promise<void> {
-  const res = await raw('POST', '/sessions/refresh');
+  const res = await raw('POST', BASE + '/sessions/refresh');
   if (!res.ok) throw await toError(res);
 }
 
@@ -126,11 +126,55 @@ async function call<T>(method: string, path: string, body?: unknown, retry = tru
 }
 
 export const register = (email: string, username: string, password: string) =>
-  call<void>('POST', '/accounts', { email, username, password }, false);
-export const verifyAccount = (token: string) => call<void>('POST', '/accounts/verify', { token }, false);
+  call<void>('POST', BASE + '/accounts', { email, username, password }, false);
+export const verifyAccount = (token: string) => call<void>('POST', BASE + '/accounts/verify', { token }, false);
 export const resendVerification = (email: string) =>
-  call<void>('POST', '/verification-emails', { email }, false);
+  call<void>('POST', BASE + '/verification-emails', { email }, false);
 export const login = (identifier: string, password: string) =>
-  call<void>('POST', '/sessions', { identifier, password }, false);
-export const logout = () => call<void>('DELETE', '/sessions/current');
-export const me = () => call<Me>('GET', '/me');
+  call<void>('POST', BASE + '/sessions', { identifier, password }, false);
+export const logout = () => call<void>('DELETE', BASE + '/sessions/current');
+export const me = () => call<Me>('GET', BASE + '/me');
+
+// Client de `core` (`/api/core`).
+export const CORE = '/api/core';
+
+export type Presence = 'online' | 'away' | 'dnd' | 'offline';
+export interface Friend {
+  user_id: string;
+  username: string | null;
+  avatar_file_id: string | null;
+  presence: Presence | null;
+  since: string;
+}
+export interface FriendRequest {
+  friendship_id: string;
+  user_id: string;
+  username: string | null;
+  status: string;
+  created_at: string;
+}
+export interface Block {
+  user_id: string;
+  username: string | null;
+  since: string;
+}
+
+export const friends = () => call<{ friends: Friend[] }>('GET', CORE + '/friends');
+export const friendRequests = () =>
+  call<{ incoming: FriendRequest[]; outgoing: FriendRequest[] }>('GET', CORE + '/friend-requests');
+
+/** `201` : demande envoyée ; `200` : demande croisée, amitié acceptée. */
+export async function sendFriendRequest(username: string): Promise<FriendRequest> {
+  return call<FriendRequest>('POST', CORE + '/friend-requests', { username });
+}
+export const acceptRequest = (id: string) =>
+  call<FriendRequest>('POST', `${CORE}/friend-requests/${encodeURIComponent(id)}/accept`);
+export const refuseRequest = (id: string) =>
+  call<void>('POST', `${CORE}/friend-requests/${encodeURIComponent(id)}/refuse`);
+export const cancelRequest = (id: string) =>
+  call<void>('DELETE', `${CORE}/friend-requests/${encodeURIComponent(id)}`);
+export const removeFriend = (userId: string) =>
+  call<void>('DELETE', `${CORE}/friends/${encodeURIComponent(userId)}`);
+export const blocks = () => call<{ blocks: Block[] }>('GET', CORE + '/blocks');
+export const block = (userId: string) => call<void>('PUT', `${CORE}/blocks/${encodeURIComponent(userId)}`);
+export const unblock = (userId: string) => call<void>('DELETE', `${CORE}/blocks/${encodeURIComponent(userId)}`);
