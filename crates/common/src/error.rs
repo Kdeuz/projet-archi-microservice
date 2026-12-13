@@ -38,6 +38,8 @@ pub enum ProblemCode {
     MessageEmpty,
     IdempotencyKeyRequired,
     MemberAddRefused,
+    PermissionDenied,
+    MessageRemoved,
 }
 
 impl ProblemCode {
@@ -68,6 +70,8 @@ impl ProblemCode {
             Self::CannotTargetSelf => "cannot_target_self",
             Self::NotAuthor => "not_author",
             Self::MessageDeleted => "message_deleted",
+            Self::MessageRemoved => "message_removed",
+            Self::PermissionDenied => "permission_denied",
             Self::MessageTooLong => "message_too_long",
             Self::MessageEmpty => "message_empty",
             Self::IdempotencyKeyRequired => "idempotency_key_required",
@@ -88,7 +92,8 @@ impl ProblemCode {
             | Self::ExportNotReady
             | Self::AlreadyFriends
             | Self::RequestPending
-            | Self::MessageDeleted => StatusCode::CONFLICT,
+            | Self::MessageDeleted
+            | Self::MessageRemoved => StatusCode::CONFLICT,
             Self::InvalidCredentials | Self::Unauthenticated => StatusCode::UNAUTHORIZED,
             Self::AccountUnverified
             | Self::PasswordIncorrect
@@ -97,7 +102,8 @@ impl ProblemCode {
             | Self::DmRefused
             | Self::FriendRequestRefused
             | Self::NotAuthor
-            | Self::MemberAddRefused => StatusCode::FORBIDDEN,
+            | Self::MemberAddRefused
+            | Self::PermissionDenied => StatusCode::FORBIDDEN,
             Self::IdempotencyKeyRequired => StatusCode::BAD_REQUEST,
             Self::LinkInvalid | Self::ExportUnavailable => StatusCode::GONE,
             Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
@@ -134,6 +140,8 @@ impl ProblemCode {
             Self::CannotTargetSelf => "Cannot target self",
             Self::NotAuthor => "Not author",
             Self::MessageDeleted => "Message deleted",
+            Self::MessageRemoved => "Message removed",
+            Self::PermissionDenied => "Permission denied",
             Self::MessageTooLong => "Message too long",
             Self::MessageEmpty => "Message empty",
             Self::IdempotencyKeyRequired => "Idempotency key required",

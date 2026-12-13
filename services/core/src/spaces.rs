@@ -33,6 +33,24 @@ fn validation(field: &str) -> Problem {
     Problem::new(ProblemCode::ValidationFailed).with_field_error(field, "invalid")
 }
 
+/// `403 permission_denied` sauf si `me` est l'administrateur du groupe `space_id`.
+pub(crate) async fn require_admin(
+    conn: &mut PgConnection,
+    space_id: Uuid,
+    me: Uuid,
+) -> Result<(), Problem> {
+    let admin: Option<Uuid> = sqlx::query_scalar("SELECT admin_id FROM groups WHERE space_id = $1")
+        .bind(space_id)
+        .fetch_optional(conn)
+        .await
+        .map_err(internal)?;
+    if admin == Some(me) {
+        Ok(())
+    } else {
+        Err(Problem::new(ProblemCode::PermissionDenied))
+    }
+}
+
 /// Les espaces `ids`, au format `space`, dans l'ordre de création (`spaces.id`, UUIDv7).
 pub(crate) async fn space_json(
     conn: &mut PgConnection,
