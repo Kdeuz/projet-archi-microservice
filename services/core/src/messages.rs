@@ -49,7 +49,7 @@ fn validation(field: &str) -> Problem {
     Problem::new(ProblemCode::ValidationFailed).with_field_error(field, "invalid")
 }
 
-fn parse_body<T: DeserializeOwned>(bytes: &Bytes) -> Result<T, Problem> {
+pub(crate) fn parse_body<T: DeserializeOwned>(bytes: &Bytes) -> Result<T, Problem> {
     serde_json::from_slice(bytes).map_err(|_| validation("body"))
 }
 

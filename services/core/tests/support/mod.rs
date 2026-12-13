@@ -299,6 +299,19 @@ impl Core {
         });
     }
 
+    /// Publie `gateway.presence.changed` pour `user`.
+    pub async fn presence_changed(&self, user: Uuid, status: &str) {
+        self.nats
+            .publish(
+                presence::CHANGED_SUBJECT,
+                json!({ "user_id": user, "status": status, "occurred_at": "2026-12-09T10:00:00.000Z" })
+                    .to_string()
+                    .into(),
+            )
+            .await
+            .unwrap();
+    }
+
     pub async fn status_of(&self, a: Uuid, b: Uuid) -> Option<String> {
         let (low, high) = if a < b { (a, b) } else { (b, a) };
         sqlx::query_scalar("SELECT status FROM friendships WHERE user_low = $1 AND user_high = $2")
@@ -353,5 +366,41 @@ impl Core {
                 .unwrap(),
         )
         .await
+    }
+}
+
+pub struct Trio {
+    pub a: Uuid,
+    pub b: Uuid,
+    pub c: Uuid,
+    pub t: Uuid,
+    pub space: Uuid,
+    pub conv: Uuid,
+}
+
+/// A ami de B et de C ; B et C non amis ; T étranger. Groupe A (admin), B, C créé.
+pub async fn trio(core: &Core) -> Trio {
+    let a = core.user("alice").await;
+    let b = core.user("bob").await;
+    let c = core.user("carol").await;
+    let t = core.user("tom").await;
+    core.make_friends(a, b, "bob").await;
+    core.make_friends(a, c, "carol").await;
+    let r = core
+        .call(
+            "POST",
+            "/groups",
+            a,
+            Some(json!({ "member_ids": [b, c], "name": null })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    Trio {
+        a,
+        b,
+        c,
+        t,
+        space: r.body["space_id"].as_str().unwrap().parse().unwrap(),
+        conv: r.body["conversation_id"].as_str().unwrap().parse().unwrap(),
     }
 }

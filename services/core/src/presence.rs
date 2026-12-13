@@ -1,4 +1,4 @@
-//! Présence : requête à `gateway` et diffusion aux amis (AD-32). `core` ne garde aucune présence.
+//! Présence : requête à `gateway` et diffusion aux amis et aux co-membres de groupe (AD-32, AD-44). `core` ne garde aucune présence.
 
 use std::{collections::HashMap, time::Duration};
 
@@ -62,7 +62,7 @@ struct Changed {
     status: Status,
 }
 
-/// `gateway.presence.changed` : livre `presence.updated` aux seuls amis `accepted`. `group` : le
+/// `gateway.presence.changed` : livre `presence.updated` une fois à chaque ami `accepted` et à chaque co-membre de groupe. `group` : le
 /// groupe de file (`core` en production), pour qu'une instance seule traite chaque message.
 pub async fn run_subscriber(nats: async_nats::Client, pool: PgPool, group: String) {
     loop {
@@ -90,9 +90,15 @@ async fn fan_out(
     pool: &PgPool,
     changed: &Changed,
 ) -> Result<(), sqlx::Error> {
+    // UNION déduplique ; un ami co-membre n'est livré qu'une fois. L'émetteur est exclu.
     let friends: Vec<Uuid> = sqlx::query_scalar(
         "SELECT CASE WHEN user_low = $1 THEN user_high ELSE user_low END \
-         FROM friendships WHERE status = 'accepted' AND (user_low = $1 OR user_high = $1)",
+           FROM friendships WHERE status = 'accepted' AND (user_low = $1 OR user_high = $1) \
+         UNION \
+         SELECT o.user_id FROM members me \
+           JOIN spaces s ON s.id = me.space_id AND s.kind = 'group' \
+           JOIN members o ON o.space_id = me.space_id AND o.user_id <> $1 \
+           WHERE me.user_id = $1",
     )
     .bind(changed.user_id)
     .fetch_all(pool)

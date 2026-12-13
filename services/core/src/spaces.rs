@@ -3,10 +3,11 @@
 
 use axum::{
     Json, Router,
+    body::Bytes,
     extract::{Path, State},
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, patch, post, put},
 };
 use common::{ApiJson, AuthUser, Problem, ProblemCode};
 use serde::Deserialize;
@@ -15,8 +16,10 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use crate::{
+    audit,
     conversations::{internal, not_found},
     delivery::Deliveries,
+    messages::parse_body,
     pairs::Pair,
     profiles,
     state::AppState,
@@ -25,6 +28,8 @@ use crate::{
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/groups", post(create_group))
+        .route("/groups/{space_id}", patch(update_group))
+        .route("/groups/{space_id}/admin", put(transfer_admin))
         .route("/spaces", get(list_spaces))
         .route("/spaces/{space_id}", get(get_space))
 }
@@ -214,7 +219,7 @@ async fn get_space(
     auth: AuthUser,
     Path(raw): Path<String>,
 ) -> Result<Json<Value>, Problem> {
-    let space_id: Uuid = raw.parse().map_err(|_| not_found())?;
+    let space_id = parse_space_id(&raw)?;
     let member: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM members WHERE space_id = $1 AND user_id = $2)",
     )
@@ -231,5 +236,165 @@ async fn get_space(
         .await?
         .pop()
         .ok_or_else(not_found)?;
+    Ok(Json(space))
+}
+
+/// Identifiant d'espace de l'URL ; illisible : `404`.
+pub(crate) fn parse_space_id(raw: &str) -> Result<Uuid, Problem> {
+    raw.parse().map_err(|_| not_found())
+}
+
+/// Premier acte de tout changement de membre, d'admin ou de réglage (AD-39) : la ligne `spaces`
+/// en `FOR UPDATE` (absente : `404`), puis l'appartenance de `me` (absente : `404`, INV-2).
+pub(crate) async fn lock_space(
+    tx: &mut PgConnection,
+    space_id: Uuid,
+    me: Uuid,
+) -> Result<(), Problem> {
+    let found: Option<Uuid> = sqlx::query_scalar("SELECT id FROM spaces WHERE id = $1 FOR UPDATE")
+        .bind(space_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(internal)?;
+    if found.is_none() {
+        return Err(not_found());
+    }
+    let member: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM members WHERE space_id = $1 AND user_id = $2)",
+    )
+    .bind(space_id)
+    .bind(me)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(internal)?;
+    if !member {
+        return Err(not_found());
+    }
+    Ok(())
+}
+
+/// Membres actuels de l'espace, lus dans la transaction qui change l'appartenance.
+pub(crate) async fn member_ids(
+    conn: &mut PgConnection,
+    space_id: Uuid,
+) -> Result<Vec<Uuid>, Problem> {
+    sqlx::query_scalar(
+        "SELECT user_id FROM members WHERE space_id = $1 ORDER BY joined_at, user_id",
+    )
+    .bind(space_id)
+    .fetch_all(conn)
+    .await
+    .map_err(internal)
+}
+
+/// Trame `space.updated` vers chaque membre de `users`.
+pub(crate) fn push_space_updated(deliveries: &mut Deliveries, users: &[Uuid], space: &Value) {
+    for user in users {
+        deliveries.push(*user, "space.updated", json!({ "space": space }));
+    }
+}
+
+#[derive(Deserialize)]
+struct PolicyBody {
+    add_policy: String,
+}
+
+/// `PATCH /groups/{space_id}` : réglage d'ajout, admin seul.
+async fn update_group(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(raw): Path<String>,
+    body: Bytes,
+) -> Result<Json<Value>, Problem> {
+    let me = auth.user_id;
+    let space_id = parse_space_id(&raw)?;
+    let mut tx = state.pool.begin().await.map_err(internal)?;
+    lock_space(&mut tx, space_id, me).await?;
+    require_admin(&mut tx, space_id, me).await?;
+    let PolicyBody { add_policy } = parse_body(&body)?;
+    if !matches!(add_policy.as_str(), "admin_only" | "all_members") {
+        return Err(validation("add_policy"));
+    }
+    sqlx::query("UPDATE groups SET add_policy = $2 WHERE space_id = $1")
+        .bind(space_id)
+        .bind(&add_policy)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    let space = space_json(&mut tx, &[space_id])
+        .await?
+        .pop()
+        .ok_or_else(not_found)?;
+    let users = member_ids(&mut tx, space_id).await?;
+    tx.commit().await.map_err(internal)?;
+
+    let mut deliveries = Deliveries::default();
+    push_space_updated(&mut deliveries, &users, &space);
+    deliveries.publish(&state.nats).await;
+    Ok(Json(space))
+}
+
+#[derive(Deserialize)]
+struct AdminBody {
+    user_id: Uuid,
+}
+
+/// `PUT /groups/{space_id}/admin` : transfère le rôle, admin seul.
+async fn transfer_admin(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(raw): Path<String>,
+    body: Bytes,
+) -> Result<Json<Value>, Problem> {
+    let me = auth.user_id;
+    let space_id = parse_space_id(&raw)?;
+    let mut tx = state.pool.begin().await.map_err(internal)?;
+    lock_space(&mut tx, space_id, me).await?;
+    require_admin(&mut tx, space_id, me).await?;
+    let AdminBody { user_id: target } = parse_body(&body)?;
+    let is_member: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM members WHERE space_id = $1 AND user_id = $2)",
+    )
+    .bind(space_id)
+    .bind(target)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(internal)?;
+    if !is_member {
+        return Err(not_found());
+    }
+    if target == me {
+        // Déjà le seul admin : rien à écrire, rien à livrer.
+        let space = space_json(&mut tx, &[space_id])
+            .await?
+            .pop()
+            .ok_or_else(not_found)?;
+        return Ok(Json(space));
+    }
+    sqlx::query("UPDATE groups SET admin_id = $2 WHERE space_id = $1")
+        .bind(space_id)
+        .bind(target)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    audit::record(
+        &mut tx,
+        space_id,
+        me,
+        "admin.transferred",
+        Some(target),
+        None,
+    )
+    .await?;
+    let space = space_json(&mut tx, &[space_id])
+        .await?
+        .pop()
+        .ok_or_else(not_found)?;
+    let users = member_ids(&mut tx, space_id).await?;
+    tx.commit().await.map_err(internal)?;
+
+    let mut deliveries = Deliveries::default();
+    push_space_updated(&mut deliveries, &users, &space);
+    deliveries.publish(&state.nats).await;
     Ok(Json(space))
 }

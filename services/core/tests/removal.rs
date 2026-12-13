@@ -10,42 +10,6 @@ use uuid::Uuid;
 
 use support::*;
 
-struct Trio {
-    a: Uuid,
-    b: Uuid,
-    c: Uuid,
-    t: Uuid,
-    space: Uuid,
-    conv: Uuid,
-}
-
-/// A ami de B et de C ; T étranger. Groupe A (admin), B, C.
-async fn trio(core: &Core) -> Trio {
-    let a = core.user("alice").await;
-    let b = core.user("bob").await;
-    let c = core.user("carol").await;
-    let t = core.user("tom").await;
-    core.make_friends(a, b, "bob").await;
-    core.make_friends(a, c, "carol").await;
-    let r = core
-        .call(
-            "POST",
-            "/groups",
-            a,
-            Some(json!({ "member_ids": [b, c], "name": null })),
-        )
-        .await;
-    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
-    Trio {
-        a,
-        b,
-        c,
-        t,
-        space: r.body["space_id"].as_str().unwrap().parse().unwrap(),
-        conv: r.body["conversation_id"].as_str().unwrap().parse().unwrap(),
-    }
-}
-
 fn msg_path(conv: Uuid, id: &str) -> String {
     format!("/conversations/{conv}/messages/{id}")
 }

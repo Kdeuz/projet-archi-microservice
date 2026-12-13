@@ -19,6 +19,8 @@ pub struct Config {
     pub group_max_members: usize,
     /// Longueur maximale du nom d'un espace, en valeurs scalaires Unicode.
     pub space_name_max_chars: usize,
+    /// Longueur maximale d'un pseudo de groupe, en valeurs scalaires Unicode.
+    pub nickname_max_chars: usize,
     pub history_page_default: i64,
     pub history_page_max: i64,
     /// Plus de messages changés que cette borne : `/changes` répond `reset: true`.
@@ -63,6 +65,7 @@ impl Config {
             message_max_chars: number("MESSAGE_MAX_CHARS", 2000)? as usize,
             group_max_members: number("GROUP_MAX_MEMBERS", 10)? as usize,
             space_name_max_chars: number("SPACE_NAME_MAX_CHARS", 100)? as usize,
+            nickname_max_chars: number("NICKNAME_MAX_CHARS", 32)? as usize,
             history_page_default: number("HISTORY_PAGE_DEFAULT", 50)? as i64,
             history_page_max: number("HISTORY_PAGE_MAX", 100)? as i64,
             changes_reset_after: number("CHANGES_RESET_AFTER", 500)? as i64,
