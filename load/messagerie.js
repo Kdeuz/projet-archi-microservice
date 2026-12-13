@@ -1,4 +1,5 @@
-// Test de charge E02 : latence de livraison des messages directs (OKR-1) avec 50 connectés (OKR-2).
+// Test de charge E02 et E03 : latence de livraison des messages directs puis des messages de groupe
+// (OKR-1) avec 50 connectés (OKR-2).
 // Une seule horloge, celle de k6 (AD-35). Lancé par `load/run.sh`.
 import http from 'k6/http';
 import exec from 'k6/execution';
@@ -12,12 +13,16 @@ const MAILPIT_URL = __ENV.MAILPIT_URL || 'http://mailpit:8025';
 const P95_MAX_MS = Number(__ENV.P95_MAX_MS || 1000);
 const WS_URL = BASE_URL.replace(/^http/, 'ws') + '/ws';
 const USERS = 50;
+const GROUP_SIZE = 5;
 const PASSWORD = 'charge-test-12';
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
 const latence = new Trend('latence_livraison', true);
 const livraisons = new Counter('livraisons');
 const envoisRefuses = new Counter('envois_refuses');
+const latenceGroupes = new Trend('latence_groupes', true);
+const livraisonsGroupes = new Counter('livraisons_groupes');
+const envoisRefusesGroupes = new Counter('envois_refuses_groupes');
 
 export const options = {
   setupTimeout: '300s',
@@ -37,8 +42,23 @@ export const options = {
       maxDuration: '2m',
       exec: 'charge',
     },
+    groupes: {
+      executor: 'per-vu-iterations',
+      vus: USERS,
+      iterations: 1,
+      startTime: '100s',
+      maxDuration: '2m',
+      exec: 'groupes',
+    },
   },
-  thresholds: { latence_livraison: ['p(95)<' + P95_MAX_MS], livraisons: ['count>0'], envois_refuses: ['count==0'] },
+  thresholds: {
+    latence_livraison: ['p(95)<' + P95_MAX_MS],
+    livraisons: ['count>0'],
+    envois_refuses: ['count==0'],
+    latence_groupes: ['p(95)<' + P95_MAX_MS],
+    livraisons_groupes: ['count>0'],
+    envois_refuses_groupes: ['count==0'],
+  },
 };
 
 function api(method, service, path, body, cookie, extra) {
@@ -116,7 +136,27 @@ export function setup() {
     expect(dm, [200, 201], 'ouverture du DM');
     a.conversation_id = b.conversation_id = dm.json('conversation_id');
   }
-  return users.map((u) => ({ user_id: u.user_id, token: u.token, conversation_id: u.conversation_id }));
+  // Groupes : 10 groupes de 5, le premier membre crée avec les 4 autres, amis acceptés.
+  for (let g = 0; g < USERS / GROUP_SIZE; g++) {
+    const first = g * GROUP_SIZE;
+    const creator = users[first];
+    const members = users.slice(first + 1, first + GROUP_SIZE);
+    members.forEach((m, j) => {
+      if (Math.floor(first / 2) === Math.floor((first + 1 + j) / 2)) return;
+      const friendship = requestFriendship(creator, m.username);
+      expect(api('POST', 'core', `/friend-requests/${friendship}/accept`, null, m.token), [200], 'acceptation groupe');
+    });
+    const res = api('POST', 'core', '/groups', { member_ids: members.map((m) => m.user_id) }, creator.token);
+    expect(res, [201], 'création du groupe');
+    const gid = res.json('conversation_id');
+    for (let i = first; i < first + GROUP_SIZE; i++) users[i].group_conversation_id = gid;
+  }
+  return users.map((u) => ({
+    user_id: u.user_id,
+    token: u.token,
+    conversation_id: u.conversation_id,
+    group_conversation_id: u.group_conversation_id,
+  }));
 }
 
 const closing = new Set();
@@ -240,6 +280,36 @@ export function charge(users) {
   return ws;
 }
 
+// Groupes : l'utilisateur n est le VU n. Même rythme que `charge`, dans le groupe de l'utilisateur.
+export function groupes(users) {
+  const me = users[exec.scenario.iterationInTest];
+  let timer;
+  return openSocket(
+    me,
+    (message) => {
+      if (message.conversation_id !== me.group_conversation_id || message.author_id === me.user_id) return;
+      const m = /^t=(\d+)$/.exec(message.content || '');
+      if (m) {
+        latenceGroupes.add(Date.now() - Number(m[1]));
+        livraisonsGroupes.add(1);
+      }
+    },
+    (socket) => {
+      setTimeout(() => {
+        timer = setInterval(() => {
+          send({ token: me.token, conversation_id: me.group_conversation_id }, 't=' + Date.now()).then((res) => {
+            if (res.status !== 201) envoisRefusesGroupes.add(1);
+          });
+        }, 2000);
+        setTimeout(() => {
+          clearInterval(timer);
+          setTimeout(() => stop(socket), 2000);
+        }, 60000);
+      }, 5000);
+    },
+  );
+}
+
 export function handleSummary(data) {
   const m = data.metrics.latence_livraison;
   const p95 = m && m.values ? m.values['p(95)'] : null;
@@ -247,15 +317,26 @@ export function handleSummary(data) {
   const count = c && c.values ? c.values.count : 0;
   const r = data.metrics.envois_refuses;
   const refused = r && r.values ? r.values.count : 0;
+  const gm = data.metrics.latence_groupes;
+  const gp95 = gm && gm.values ? gm.values['p(95)'] : null;
+  const gc = data.metrics.livraisons_groupes;
+  const gcount = gc && gc.values ? gc.values.count : 0;
+  const gr = data.metrics.envois_refuses_groupes;
+  const grefused = gr && gr.values ? gr.values.count : 0;
   const summary = {
     refused_sends: refused,
     p95_ms: p95,
     count,
     threshold: 'p(95)<' + P95_MAX_MS,
     threshold_ok: p95 !== null && count > 0 && refused === 0 && p95 < P95_MAX_MS,
+    groups_p95_ms: gp95,
+    groups_count: gcount,
+    groups_refused_sends: grefused,
+    groups_threshold_ok: gp95 !== null && gcount > 0 && grefused === 0 && gp95 < P95_MAX_MS,
   };
   return {
     '/out/summary.json': JSON.stringify(summary, null, 2),
-    stdout: `\nlatence_livraison : p95=${p95} ms, ${count} mesures, seuil ${summary.threshold} : ${summary.threshold_ok ? 'ok' : 'dépassé'}\n`,
+    stdout: `\nlatence_livraison : p95=${p95} ms, ${count} mesures, seuil ${summary.threshold} : ${summary.threshold_ok ? 'ok' : 'dépassé'}\n` +
+      `latence_groupes : p95=${gp95} ms, ${gcount} mesures, seuil ${summary.threshold} : ${summary.groups_threshold_ok ? 'ok' : 'dépassé'}\n`,
   };
 }
