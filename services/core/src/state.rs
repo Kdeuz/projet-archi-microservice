@@ -1,7 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
 use axum::extract::FromRef;
-use common::TokenVerifier;
+use common::{TokenVerifier, ticket::TicketSigner};
 use sqlx::PgPool;
 
 use crate::{config::Config, probe::Limiter};
@@ -11,6 +11,8 @@ pub struct AppState {
     pub pool: PgPool,
     pub verifier: TokenVerifier,
     pub nats: async_nats::Client,
+    /// Signe les billets d'envoi d'image d'espace (AD-10 amendé).
+    pub ticket_signer: TicketSigner,
     pub presence_timeout: Duration,
     pub config: Arc<Config>,
     /// Un lot de latence par utilisateur et par fenêtre ; en mémoire, une instance de `core` (AD-25).
@@ -23,6 +25,10 @@ impl AppState {
             pool,
             verifier: TokenVerifier::from_env_value(&config.identity_jwt_public_keys)?,
             nats,
+            ticket_signer: TicketSigner::new(
+                config.media_ticket_kid.clone(),
+                &config.media_ticket_private_key,
+            )?,
             presence_timeout: config.presence_query_timeout,
             config: Arc::new(config.clone()),
             latency_limiter: Arc::new(Limiter::new(config.latency_batch_interval)),

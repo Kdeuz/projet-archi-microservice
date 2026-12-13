@@ -809,3 +809,211 @@ async fn replay_erases_a_file_left_by_a_stop_between_commit_and_after_commit(poo
     );
     assert_eq!(m.count("SELECT count(*) FROM pending_effects").await, 0);
 }
+
+// ---------------------------------------------------------------- images d'espace (E03)
+
+impl Media {
+    fn space_ticket(&self, iss: &str, purpose: &str, owner: Uuid, max_bytes: u64) -> String {
+        sign_upload(
+            KID,
+            &encoding_key(7),
+            iss,
+            purpose,
+            owner,
+            max_bytes,
+            vec!["image/jpeg".into(), "image/png".into()],
+            300,
+        )
+        .unwrap()
+        .0
+    }
+
+    async fn get_space_image(&self, id: Uuid, token: Option<&str>) -> Reply {
+        let mut req = Request::get(format!("/space-images/{id}"));
+        if let Some(t) = token {
+            req = req.header(header::COOKIE, format!("access_token={t}"));
+        }
+        self.send(req.body(Body::empty()).unwrap()).await
+    }
+
+    async fn core_released(&self, file_id: Uuid, owner_id: Uuid) -> bool {
+        let envelope = event(
+            "core.file.released",
+            json!({ "file_id": file_id, "owner_id": owner_id }),
+        );
+        consumer::process(&self.pool, &self.handler(), &envelope)
+            .await
+            .unwrap()
+    }
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn migration_allows_both_space_purposes_and_no_other(pool: PgPool) {
+    let owner = Uuid::now_v7();
+    insert_file(&pool, owner, "space_icon", 1).await;
+    insert_file(&pool, owner, "space_background", 1).await;
+    let refused = sqlx::query(
+        "INSERT INTO files (id, owner_id, purpose, content_type, size_bytes) \
+         VALUES ($1, $2, 'banner', 'image/png', 1)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(owner)
+    .execute(&pool)
+    .await;
+    assert!(refused.is_err());
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn core_tickets_store_space_images_and_they_are_served(pool: PgPool) {
+    let m = Media::new(pool).await;
+    let space = Uuid::now_v7();
+    let bytes = png(1_048_576);
+    let t = m.space_ticket("core", "space_icon", space, 2_097_152);
+    let r = m.upload(&t, bytes.clone()).await;
+    assert_eq!(r.status, StatusCode::CREATED);
+    let icon: Uuid = r.json()["file_id"].as_str().unwrap().parse().unwrap();
+    let t = m.space_ticket("core", "space_background", space, 5_242_880);
+    let r = m.upload(&t, png(100)).await;
+    assert_eq!(r.status, StatusCode::CREATED);
+    let background: Uuid = r.json()["file_id"].as_str().unwrap().parse().unwrap();
+
+    let token = m.access_token(7, KID, "messagerie", 900);
+    for id in [icon, background] {
+        let r = m.get_space_image(id, Some(&token)).await;
+        assert_eq!(r.status, StatusCode::OK);
+        assert_eq!(r.headers[header::CONTENT_TYPE], "image/png");
+        assert_eq!(
+            r.headers[header::CACHE_CONTROL],
+            "private, max-age=86400, immutable"
+        );
+    }
+    assert_eq!(m.get_space_image(icon, Some(&token)).await.body, bytes);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn purposes_not_allowed_to_their_issuer_are_refused(pool: PgPool) {
+    let m = Media::new(pool).await;
+    let owner = Uuid::now_v7();
+    for (iss, purpose) in [
+        ("core", "avatar"),
+        ("core", "export"),
+        ("identity", "space_icon"),
+        ("identity", "space_background"),
+    ] {
+        let r = m
+            .upload(&m.space_ticket(iss, purpose, owner, 2_097_152), png(50))
+            .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{iss} {purpose}");
+        assert_eq!(r.json()["code"], "ticket_invalid");
+    }
+    assert_eq!(m.count("SELECT count(*) FROM files").await, 0);
+    assert_eq!(m.files_on_disk(), 0);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn space_images_refuse_other_purposes_unknown_ids_and_missing_tokens(pool: PgPool) {
+    let m = Media::new(pool).await;
+    let token = m.access_token(7, KID, "messagerie", 900);
+    let owner = Uuid::now_v7();
+    let avatar = insert_file(&m.pool, owner, "avatar", 1).await;
+    let export = insert_file(&m.pool, owner, "export", 1).await;
+    let icon = insert_file(&m.pool, owner, "space_icon", 1).await;
+    for id in [avatar, export, Uuid::now_v7()] {
+        let r = m.get_space_image(id, Some(&token)).await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND);
+        assert_eq!(r.json()["code"], "not_found");
+    }
+    // Ligne sans fichier sur le volume : 404 aussi.
+    assert_eq!(
+        m.get_space_image(icon, Some(&token)).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        m.get_space_image(icon, None).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    // Un avatar n'est pas servi par l'autre route non plus.
+    let ticket = m.space_ticket("core", "space_icon", owner, 2_097_152);
+    let id: Uuid = m.upload(&ticket, png(50)).await.json()["file_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(
+        m.get_avatar(id, Some(&token)).await.status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn core_file_released_erases_a_stored_image_and_replays_quietly(pool: PgPool) {
+    let m = Media::new(pool).await;
+    let space = Uuid::now_v7();
+    let t = m.space_ticket("core", "space_icon", space, 2_097_152);
+    let id: Uuid = m.upload(&t, png(50)).await.json()["file_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(m.files_on_disk(), 1);
+    assert!(m.core_released(id, space).await);
+    assert_eq!(m.count("SELECT count(*) FROM files").await, 0);
+    assert_eq!(m.files_on_disk(), 0);
+    let token = m.access_token(7, KID, "messagerie", 900);
+    assert_eq!(
+        m.get_space_image(id, Some(&token)).await.status,
+        StatusCode::NOT_FOUND
+    );
+    // Rejoué sous un autre identifiant d'événement : fichier déjà absent, aucun échec.
+    assert!(m.core_released(id, space).await);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn core_file_released_keeps_foreign_owner_and_other_purposes(pool: PgPool) {
+    let m = Media::new(pool).await;
+    let space = Uuid::now_v7();
+    let t = m.space_ticket("core", "space_icon", space, 2_097_152);
+    let icon: Uuid = m.upload(&t, png(50)).await.json()["file_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let avatar: Uuid = m.upload(&m.ticket(space, 2_097_152), png(50)).await.json()["file_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(m.core_released(icon, Uuid::now_v7()).await);
+    assert!(m.core_released(avatar, space).await);
+    assert_eq!(m.count("SELECT count(*) FROM files").await, 2);
+    assert_eq!(m.files_on_disk(), 2);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn media_erases_the_replaced_image_and_keeps_the_new_one(pool: PgPool) {
+    let m = Media::new(pool).await;
+    let space = Uuid::now_v7();
+    let mut ids = vec![];
+    for _ in 0..2 {
+        let t = m.space_ticket("core", "space_icon", space, 2_097_152);
+        let id: Uuid = m.upload(&t, png(50)).await.json()["file_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        ids.push(id);
+    }
+    // Simule l'événement que `core` écrit quand la photo ids[0] est remplacée par ids[1] (seul `media` tourne ici).
+    assert!(m.core_released(ids[0], space).await);
+    let token = m.access_token(7, KID, "messagerie", 900);
+    assert_eq!(
+        m.get_space_image(ids[0], Some(&token)).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        m.get_space_image(ids[1], Some(&token)).await.status,
+        StatusCode::OK
+    );
+    // Seul le fichier remplacé a quitté le volume.
+    assert_eq!(m.files_on_disk(), 1);
+}

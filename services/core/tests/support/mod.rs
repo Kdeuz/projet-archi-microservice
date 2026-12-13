@@ -38,6 +38,19 @@ pub fn encoding_key(seed: u8) -> EncodingKey {
     EncodingKey::from_ed_der(&der)
 }
 
+/// Graine de la clé de billet de `core` dans les tests, et son `kid`.
+pub const TICKET_SEED: u8 = 9;
+pub const TICKET_KID: &str = "core-test";
+
+pub fn ticket_private_key() -> String {
+    let mut der = vec![
+        0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04,
+        0x20,
+    ];
+    der.extend_from_slice(&[TICKET_SEED; 32]);
+    STANDARD.encode(der)
+}
+
 pub fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -126,6 +139,8 @@ impl Core {
             "NATS_URL" => Some(nats_url()),
             "IDENTITY_JWT_PUBLIC_KEYS" => Some(keys.clone()),
             "PRESENCE_QUERY_TIMEOUT_MS" => Some("500".into()),
+            "CORE_MEDIA_TICKET_PRIVATE_KEY" => Some(ticket_private_key()),
+            "CORE_MEDIA_TICKET_KID" => Some(TICKET_KID.into()),
             _ => None,
         })
         .unwrap();

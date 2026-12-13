@@ -257,6 +257,22 @@ async fn leave(
     let remaining = member_ids(&mut tx, space_id).await?;
     let mut deliveries = Deliveries::default();
     if remaining.is_empty() {
+        let images: Vec<Option<Uuid>> = sqlx::query_scalar(
+            "SELECT unnest(ARRAY[icon_file_id, background_file_id]) FROM spaces WHERE id = $1",
+        )
+        .bind(space_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(internal)?;
+        for file_id in images.into_iter().flatten() {
+            common::outbox::write(
+                &mut tx,
+                "core.file.released",
+                json!({ "file_id": file_id, "owner_id": space_id }),
+            )
+            .await
+            .map_err(internal)?;
+        }
         sqlx::query("DELETE FROM spaces WHERE id = $1")
             .bind(space_id)
             .execute(&mut *tx)
