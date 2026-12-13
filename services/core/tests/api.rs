@@ -8,7 +8,7 @@ use axum::{
     body::Body,
     http::{Request, StatusCode, header},
 };
-use core_service::{MIGRATOR, presence};
+use core_service::MIGRATOR;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -570,18 +570,6 @@ async fn deleted_actor_cannot_write(pool: PgPool) {
 
 // --- Présence ------------------------------------------------------------------------------
 
-async fn changed(core: &Core, user: Uuid, status: &str) {
-    core.nats
-        .publish(
-            presence::CHANGED_SUBJECT,
-            json!({ "user_id": user, "status": status, "occurred_at": "2026-12-09T10:00:00.000Z" })
-                .to_string()
-                .into(),
-        )
-        .await
-        .unwrap();
-}
-
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn presence_change_reaches_accepted_friends_only(pool: PgPool) {
     let core = Core::new(pool).await;
@@ -595,7 +583,7 @@ async fn presence_change_reaches_accepted_friends_only(pool: PgPool) {
     let mut frames = core.frames(&[a, b, c]).await;
     // Laisse le temps à l'abonnement de `run_subscriber`.
     tokio::time::sleep(Duration::from_millis(300)).await;
-    changed(&core, b, "away").await;
+    core.presence_changed(b, "away").await;
     let p = frames.next(a).await;
     assert_eq!(
         p,
@@ -615,7 +603,7 @@ async fn invisible_friend_shows_offline_in_list_and_frame(pool: PgPool) {
     assert_eq!(r.body["friends"][0]["presence"], "offline");
     let mut frames = core.frames(&[a]).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
-    changed(&core, b, "offline").await;
+    core.presence_changed(b, "offline").await;
     assert_eq!(
         frames.next(a).await["data"],
         json!({ "user_id": b, "status": "offline" })

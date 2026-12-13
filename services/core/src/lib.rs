@@ -13,6 +13,7 @@ pub mod delivery;
 pub mod events;
 pub mod exports;
 pub mod friends;
+pub mod members;
 pub mod messages;
 pub mod pairs;
 pub mod presence;
@@ -38,6 +39,7 @@ pub fn router(state: AppState) -> Router {
         .merge(friends::routes())
         .merge(blocks::routes())
         .merge(conversations::routes())
+        .merge(members::routes())
         .merge(messages::routes())
         .merge(probe::routes())
         .merge(signals::routes())

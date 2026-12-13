@@ -40,6 +40,8 @@ pub enum ProblemCode {
     MemberAddRefused,
     PermissionDenied,
     MessageRemoved,
+    AlreadyMember,
+    SpaceFull,
 }
 
 impl ProblemCode {
@@ -76,6 +78,8 @@ impl ProblemCode {
             Self::MessageEmpty => "message_empty",
             Self::IdempotencyKeyRequired => "idempotency_key_required",
             Self::MemberAddRefused => "member_add_refused",
+            Self::AlreadyMember => "already_member",
+            Self::SpaceFull => "space_full",
         }
     }
 
@@ -93,6 +97,8 @@ impl ProblemCode {
             | Self::AlreadyFriends
             | Self::RequestPending
             | Self::MessageDeleted
+            | Self::AlreadyMember
+            | Self::SpaceFull
             | Self::MessageRemoved => StatusCode::CONFLICT,
             Self::InvalidCredentials | Self::Unauthenticated => StatusCode::UNAUTHORIZED,
             Self::AccountUnverified
@@ -146,6 +152,8 @@ impl ProblemCode {
             Self::MessageEmpty => "Message empty",
             Self::IdempotencyKeyRequired => "Idempotency key required",
             Self::MemberAddRefused => "Member add refused",
+            Self::AlreadyMember => "Already member",
+            Self::SpaceFull => "Space full",
         }
     }
 }
