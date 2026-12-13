@@ -1,0 +1,87 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { backoff, closeAction } from './live.ts';
+
+test('closeAction', () => {
+  assert.equal(closeAction(4003), 'login');
+  for (const c of [4001, 1013, 1006, 1000]) assert.equal(closeAction(c), 'retry');
+});
+
+test('backoff : 1 s, doublée, 30 s au plus', () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 20].map(backoff), [1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000]);
+});
+
+import { mock } from 'node:test';
+import { setFetch, setSessionLostHandler } from './api.ts';
+import { startLive } from './live.ts';
+
+class FakeWS {
+  static OPEN = 1;
+  static all: FakeWS[] = [];
+  readyState = 1;
+  onmessage: ((e: { data: string }) => void) | null = null;
+  onclose: ((e: { code: number }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  url: string;
+  constructor(url: string) {
+    this.url = url;
+    FakeWS.all.push(this);
+  }
+  send() {}
+  close() {}
+}
+
+async function withFakes(fn: () => Promise<void>) {
+  const g = globalThis as Record<string, unknown>;
+  const saved = { WebSocket: g.WebSocket, location: g.location, window: g.window };
+  FakeWS.all = [];
+  g.WebSocket = FakeWS;
+  g.location = { protocol: 'http:', host: 'localhost:8080' };
+  g.window = { addEventListener() {}, removeEventListener() {} };
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    await fn();
+  } finally {
+    mock.timers.reset();
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete g[k];
+      else g[k] = v;
+    }
+    setSessionLostHandler(() => {});
+  }
+}
+
+const flush = () => new Promise<void>((r) => setImmediate(r));
+
+test('fermeture 1006 : attente 1 s, me(), nouvelle WebSocket', () =>
+  withFakes(async () => {
+    const urls: string[] = [];
+    setFetch(async (url) => {
+      urls.push(String(url));
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    const stop = startLive();
+    assert.equal(FakeWS.all.length, 1);
+    FakeWS.all[0].onclose?.({ code: 1006 });
+    mock.timers.tick(999);
+    await flush();
+    assert.equal(FakeWS.all.length, 1);
+    mock.timers.tick(1);
+    await flush();
+    await flush();
+    assert.deepEqual(urls, ['/api/identity/me']);
+    assert.equal(FakeWS.all.length, 2);
+    stop();
+  }));
+
+test('me() refusé en 401 : aucune nouvelle WebSocket', () =>
+  withFakes(async () => {
+    setSessionLostHandler(() => {});
+    setFetch(async () => new Response(JSON.stringify({ code: 'unauthenticated' }), { status: 401 }));
+    const stop = startLive();
+    FakeWS.all[0].onclose?.({ code: 1006 });
+    mock.timers.tick(1000);
+    for (let i = 0; i < 5; i++) await flush();
+    assert.equal(FakeWS.all.length, 1);
+    stop();
+  }));

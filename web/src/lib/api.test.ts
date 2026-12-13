@@ -81,3 +81,69 @@ test('réseau coupé', async () => {
   });
   await assert.rejects(login('x', 'y'), NetworkError);
 });
+
+import * as core from './api.ts';
+
+function record(res: () => Response) {
+  const calls: { url: string; method: string; body?: string }[] = [];
+  setFetch(async (url, init) => {
+    calls.push({ url: String(url), method: String(init?.method), body: init?.body as string | undefined });
+    return res();
+  });
+  return calls;
+}
+
+test('core : URL, méthode et corps de chaque appel', async () => {
+  const calls = record(() => new Response(null, { status: 204 }));
+  await core.removeFriend('u1');
+  await core.refuseRequest('f1');
+  await core.cancelRequest('f1');
+  await core.block('u1');
+  await core.unblock('u1');
+  assert.deepEqual(
+    calls.map((c) => `${c.method} ${c.url}`),
+    [
+      'DELETE /api/core/friends/u1',
+      'POST /api/core/friend-requests/f1/refuse',
+      'DELETE /api/core/friend-requests/f1',
+      'PUT /api/core/blocks/u1',
+      'DELETE /api/core/blocks/u1',
+    ],
+  );
+});
+
+test('core : lectures, demande et acceptation', async () => {
+  const calls = record(() => json({ friends: [], incoming: [], outgoing: [], blocks: [], status: 'requested' }));
+  await core.friends();
+  await core.friendRequests();
+  await core.blocks();
+  await core.sendFriendRequest('lea.k');
+  await core.acceptRequest('f1');
+  assert.deepEqual(
+    calls.map((c) => `${c.method} ${c.url}`),
+    [
+      'GET /api/core/friends',
+      'GET /api/core/friend-requests',
+      'GET /api/core/blocks',
+      'POST /api/core/friend-requests',
+      'POST /api/core/friend-requests/f1/accept',
+    ],
+  );
+  assert.equal(calls[3].body, JSON.stringify({ username: 'lea.k' }));
+});
+
+test('core : 401 renouvelle via identity puis rejoue', async () => {
+  const calls: string[] = [];
+  let first = true;
+  setFetch(async (url) => {
+    calls.push(String(url));
+    if (String(url) === '/api/core/friends' && first) {
+      first = false;
+      return problem(401, 'unauthenticated');
+    }
+    if (String(url).endsWith('/sessions/refresh')) return new Response(null, { status: 204 });
+    return json({ friends: [] });
+  });
+  assert.deepEqual(await core.friends(), { friends: [] });
+  assert.deepEqual(calls, ['/api/core/friends', '/api/identity/sessions/refresh', '/api/core/friends']);
+});
