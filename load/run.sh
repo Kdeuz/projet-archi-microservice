@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test de charge E02 : monte la pile `compose`, joue `load/messagerie.js` (k6), écrit
+# Test de charge E02 et E03 : monte la pile `compose`, joue `load/messagerie.js` (k6), écrit
 # `docs/charge/<date>-<commit court>.md`. Sort avec le code de k6.
 # `P95_MAX_MS` (défaut 1000) fixe le seuil de p95.
 set -euo pipefail
@@ -39,17 +39,27 @@ if [ -s load/out/summary.json ]; then
   threshold=$(jq -r '.threshold' load/out/summary.json)
   threshold_ok=$(jq -r '.threshold_ok' load/out/summary.json)
   refused=$(jq -r '.refused_sends // 0' load/out/summary.json)
+  gp95=$(jq -r '.groups_p95_ms // empty' load/out/summary.json)
+  gcount=$(jq -r '.groups_count // 0' load/out/summary.json)
+  gthreshold_ok=$(jq -r '.groups_threshold_ok // false' load/out/summary.json)
+  grefused=$(jq -r '.groups_refused_sends // 0' load/out/summary.json)
 else
   p95=""; count=0; threshold="p(95)<$P95_MAX_MS"; threshold_ok=false; refused=0
+  gp95=""; gcount=0; gthreshold_ok=false; grefused=0
 fi
 
-if [ -n "$p95" ]; then
-  p95_line="$(printf '%.1f' "$p95") ms ($count mesures)"
-  gap_line="$(awk -v p="$p95" 'BEGIN { printf "%+.1f", p - 300 }') ms (cible Bon : 300 ms ; positif : au-dessus)"
-else
-  p95_line="aucune mesure"
-  gap_line="non calculable"
-fi
+gap() {
+  if [ -n "$1" ]; then
+    awk -v p="$1" 'BEGIN { printf "%+.1f ms (cible Bon : 300 ms ; positif : au-dessus)", p - 300 }'
+  else
+    echo "non calculable"
+  fi
+}
+if [ -n "$p95" ]; then p95_line="$(printf '%.1f' "$p95") ms ($count mesures)"; else p95_line="aucune mesure"; fi
+if [ -n "$gp95" ]; then gp95_line="$(printf '%.1f' "$gp95") ms ($gcount mesures)"; else gp95_line="aucune mesure"; fi
+gap_line=$(gap "$p95" | tr -d '\n')
+ggap_line=$(gap "$gp95" | tr -d '\n')
+ok_word() { [ "$1" = true ] && echo "ok" || echo "dépassé"; }
 if [ -n "$max_conn" ]; then
   conn_line="$max_conn (lignes \`connexions WebSocket\` du journal de \`gateway\`)"
 else
@@ -57,7 +67,7 @@ else
 fi
 conn_ok=false
 if [ -n "$max_conn" ] && [ "$max_conn" -ge 50 ]; then conn_ok=true; fi
-verdict=$([ "$threshold_ok" = true ] && [ "$k6_code" -eq 0 ] && [ "$conn_ok" = true ] && echo "réussi" || echo "échoué")
+verdict=$([ "$threshold_ok" = true ] && [ "$gthreshold_ok" = true ] && [ "$k6_code" -eq 0 ] && [ "$conn_ok" = true ] && echo "réussi" || echo "échoué")
 if [ "$k6_code" -eq 0 ] && [ "$conn_ok" != true ]; then k6_code=1; fi
 
 report="docs/charge/$day-$short.md"
@@ -69,15 +79,19 @@ cat > "$report" <<REPORT
 - Date : $date_utc
 - Commande : \`$command_line\`
 - Commit : $commit_note
-- Script : \`load/messagerie.js\` (k6 \`grafana/k6:2.4.0\`), 50 utilisateurs connectés, un message toutes les 2 s pendant 60 s.
+- Script : \`load/messagerie.js\` (k6 \`grafana/k6:2.4.0\`), 50 utilisateurs connectés, un message toutes les 2 s, deux phases de 60 s : 25 paires de MP, puis 10 groupes de 5.
 - Résultat : $verdict (code de sortie k6 : $k6_code)
 
 | Mesure | Valeur |
 |---|---|
-| p95 de livraison | $p95_line |
-| Écart à 300 ms (OKR-1 Bon) | $gap_line |
-| Seuil | \`$threshold\` (OKR-1 Passable : 1000 ms) |
-| Envois refusés | $refused |
+| p95 de livraison, MP | $p95_line |
+| p95 de livraison, groupes | $gp95_line |
+| Écart à 300 ms, MP (OKR-1 Bon) | $gap_line |
+| Écart à 300 ms, groupes (OKR-1 Bon) | $ggap_line |
+| Seuil MP | \`$threshold\` : $(ok_word "$threshold_ok") (OKR-1 Passable : 1000 ms) |
+| Seuil groupes | \`$threshold\` : $(ok_word "$gthreshold_ok") (OKR-1 Passable : 1000 ms) |
+| Envois refusés, MP | $refused |
+| Envois refusés, groupes | $grefused |
 | Connexions max (OKR-2) | $conn_line |
 REPORT
 echo "Rapport : $report"
