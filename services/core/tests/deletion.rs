@@ -291,3 +291,277 @@ async fn latency_sample_of_the_account_waits_for_the_deletion(pool: PgPool) {
     assert_eq!(reply.status, StatusCode::NO_CONTENT);
     assert_eq!(leftovers(&core, a).await, 0);
 }
+
+fn kinds(frames: &[Value]) -> Vec<&str> {
+    frames.iter().map(|f| f["type"].as_str().unwrap()).collect()
+}
+
+async fn admin_of(core: &Core, space: Uuid) -> Option<Uuid> {
+    sqlx::query_scalar("SELECT admin_id FROM groups WHERE space_id = $1")
+        .bind(space)
+        .fetch_optional(&core.pool)
+        .await
+        .unwrap()
+}
+
+async fn audit_leftovers(core: &Core, user: Uuid) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE actor_id = $1 OR target_user_id = $1 \
+            OR details::text LIKE '%' || $1::text || '%'",
+    )
+    .bind(user)
+    .fetch_one(&core.pool)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn account_leaves_every_group_with_succession_and_frames_after_member_left(pool: PgPool) {
+    let core = Core::new(pool).await;
+    let t = trio(&core).await;
+    // F : A simple membre, B admin.
+    let r = core
+        .call("POST", "/groups", t.b, Some(json!({ "member_ids": [t.a] })))
+        .await;
+    let f: Uuid = r.body["space_id"].as_str().unwrap().parse().unwrap();
+    sqlx::query(
+        "UPDATE members SET joined_at = joined_at - interval '1 day' WHERE space_id = $1 AND user_id = $2",
+    )
+    .bind(t.space)
+    .bind(t.b)
+    .execute(&core.pool)
+    .await
+    .unwrap();
+    let before: i64 = core.count("SELECT count(*) FROM audit_log").await;
+    let mut frames = core.frames(&[t.a, t.b, t.c]).await;
+    assert!(core.delete_account(t.a).await);
+
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM members WHERE user_id = $1")
+            .bind(t.a)
+            .fetch_one(&core.pool)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(admin_of(&core, t.space).await, Some(t.b));
+    assert_eq!(admin_of(&core, f).await, Some(t.b));
+    let fb = frames.drain(t.b).await;
+    // Dans G : member.left puis space.updated ; dans F : member.left seul.
+    let g_frames: Vec<&Value> = fb
+        .iter()
+        .filter(|x| {
+            x["data"]["space_id"] == json!(t.space)
+                || x["data"]["space"]["space_id"] == json!(t.space)
+        })
+        .collect();
+    assert_eq!(g_frames.len(), 2, "{fb:?}");
+    assert_eq!(g_frames[0]["type"], json!("member.left"));
+    assert_eq!(g_frames[1]["type"], json!("space.updated"));
+    assert_eq!(
+        g_frames[1]["data"]["space"]["group"]["admin_id"],
+        json!(t.b)
+    );
+    assert_eq!(
+        kinds(&fb).iter().filter(|k| **k == "member.left").count(),
+        2
+    );
+    assert_eq!(
+        kinds(&frames.drain(t.c).await),
+        ["member.left", "space.updated"]
+    );
+    assert_eq!(core.count("SELECT count(*) FROM audit_log").await, before);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn last_member_deleting_removes_the_group_and_releases_images(pool: PgPool) {
+    let core = Core::new(pool).await;
+    let a = core.user("alice").await;
+    let b = core.user("bob").await;
+    core.make_friends(a, b, "bob").await;
+    let r = core
+        .call("POST", "/groups", a, Some(json!({ "member_ids": [b] })))
+        .await;
+    let space: Uuid = r.body["space_id"].as_str().unwrap().parse().unwrap();
+    let conv: Uuid = r.body["conversation_id"].as_str().unwrap().parse().unwrap();
+    let left = core
+        .call("DELETE", &format!("/spaces/{space}/members/me"), b, None)
+        .await;
+    assert_eq!(left.status, StatusCode::NO_CONTENT);
+    core.say(a, conv, "seul").await;
+    let icon = Uuid::now_v7();
+    sqlx::query("UPDATE spaces SET icon_file_id = $2 WHERE id = $1")
+        .bind(space)
+        .bind(icon)
+        .execute(&core.pool)
+        .await
+        .unwrap();
+    let mut frames = core.frames(&[a]).await;
+    assert!(core.delete_account(a).await);
+    assert_eq!(core.count("SELECT count(*) FROM spaces").await, 0);
+    assert_eq!(core.count("SELECT count(*) FROM messages").await, 0);
+    let released: Vec<Value> = sqlx::query_scalar(
+        "SELECT payload FROM outbox_events WHERE subject = 'core.file.released'",
+    )
+    .fetch_all(&core.pool)
+    .await
+    .unwrap();
+    assert_eq!(released.len(), 1);
+    assert_eq!(released[0]["file_id"], json!(icon));
+    frames.none(a).await;
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn audit_log_carries_one_pseudonym_and_group_messages_lose_their_author(pool: PgPool) {
+    let core = Core::new(pool).await;
+    let t = trio(&core).await;
+    let d = core.user("dave").await;
+    core.make_friends(t.a, d, "dave").await;
+    core.call(
+        "POST",
+        &format!("/spaces/{}/members", t.space),
+        t.a,
+        Some(json!({ "user_id": d })),
+    )
+    .await;
+    let m = core.say(t.b, t.conv, "a retirer").await;
+    let id = m.body["id"].as_str().unwrap().to_owned();
+    let r = core
+        .call(
+            "POST",
+            &format!("/conversations/{}/messages/{id}/removal", t.conv),
+            t.a,
+            None,
+        )
+        .await;
+    assert!(r.status.is_success(), "{:?}", r.body);
+    let r = core
+        .call(
+            "DELETE",
+            &format!("/spaces/{}/members/{d}", t.space),
+            t.a,
+            None,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    core.say(t.a, t.conv, "message de A").await;
+    let rows: i64 = core.count("SELECT count(*) FROM audit_log").await;
+    assert_eq!(rows, 2);
+    assert!(core.delete_account(t.a).await);
+
+    assert_eq!(audit_leftovers(&core, t.a).await, 0);
+    let actors: Vec<Uuid> = sqlx::query_scalar("SELECT actor_id FROM audit_log")
+        .fetch_all(&core.pool)
+        .await
+        .unwrap();
+    assert_eq!(actors.len(), 2);
+    assert_eq!(actors[0], actors[1]);
+    assert_ne!(actors[0], t.a);
+    let target: Option<Uuid> =
+        sqlx::query_scalar("SELECT target_user_id FROM audit_log WHERE action = 'member.excluded'")
+            .fetch_one(&core.pool)
+            .await
+            .unwrap();
+    assert_eq!(target, Some(d));
+    assert_ne!(target, Some(t.a));
+    // Le pseudonyme est écrit à la place de l'identifiant d'acteur ; la cible d'une exclusion
+    // reste D (pas A).
+    let pseudonym = actors[0];
+    assert_eq!(
+        core.count("SELECT count(*) FROM messages WHERE author_id IS NULL")
+            .await,
+        1
+    );
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT table_name::text FROM information_schema.tables \
+         WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name <> 'audit_log'",
+    )
+    .fetch_all(&core.pool)
+    .await
+    .unwrap();
+    assert!(!tables.is_empty());
+    for table in tables {
+        let leaked: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT count(*) FROM \"{table}\" WHERE \"{table}\"::text LIKE '%{pseudonym}%'"
+        )))
+        .fetch_one(&core.pool)
+        .await
+        .unwrap();
+        assert_eq!(leaked, 0, "{table}");
+    }
+    let r = core
+        .get(&format!("/conversations/{}/messages", t.conv), t.b)
+        .await;
+    let nulls = r.body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["author_id"].is_null())
+        .count();
+    assert_eq!(nulls, 1);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn replayed_group_deletion_changes_and_delivers_nothing(pool: PgPool) {
+    let core = Core::new(pool).await;
+    let t = trio(&core).await;
+    let event = Core::event("identity.user.deleted", json!({ "user_id": t.a }));
+    assert!(core.process(&event.clone()).await);
+    let mut frames = core.frames(&[t.b, t.c]).await;
+    let dump = |core: &Core| {
+        let pool = core.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, String>(
+                "SELECT (SELECT string_agg(user_id::text, ',' ORDER BY user_id) FROM members) \
+                     || (SELECT string_agg(admin_id::text, ',') FROM groups) \
+                     || (SELECT coalesce(string_agg(actor_id::text, ','), '') FROM audit_log)",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let before = dump(&core).await;
+    assert!(!core.process(&event).await);
+    assert_eq!(dump(&core).await, before);
+    frames.none(t.b).await;
+    frames.none(t.c).await;
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn deletion_and_send_race_leaves_no_deadlock_and_an_anonymous_message(pool: PgPool) {
+    let core = Core::new(pool).await;
+    for round in 0..30 {
+        let t = trio(&core).await;
+        let (sent, deleted) =
+            tokio::join!(core.say(t.a, t.conv, "course"), core.delete_account(t.a));
+        assert!(deleted, "round {round}");
+        assert!(
+            matches!(
+                sent.status,
+                StatusCode::CREATED | StatusCode::NOT_FOUND | StatusCode::FORBIDDEN
+            ),
+            "round {round}: {:?}",
+            sent.status
+        );
+        let authored: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM messages WHERE content = 'course' AND author_id IS NOT NULL",
+        )
+        .fetch_one(&core.pool)
+        .await
+        .unwrap();
+        assert_eq!(authored, 0, "round {round}");
+        sqlx::query("DELETE FROM spaces")
+            .execute(&core.pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM profile_copies")
+            .execute(&core.pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM friendships")
+            .execute(&core.pool)
+            .await
+            .unwrap();
+    }
+}

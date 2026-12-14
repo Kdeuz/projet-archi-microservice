@@ -1,4 +1,4 @@
-//! Parts d'export de `core` (AD-28) : `core.friendships`, `core.blocks`, `core.messages`.
+//! Parts d'export de `core` (AD-28) : `core.friendships`, `core.blocks`, `core.messages`, `core.memberships`.
 
 use async_nats::jetstream::object_store::ObjectStore;
 use common::{
@@ -28,7 +28,7 @@ fn text_rows(rows: &[PgRow], columns: usize) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// `identity.export.requested` : écrit les trois parts de l'utilisateur, puis publie trois
+/// `identity.export.requested` : écrit les quatre parts de l'utilisateur, puis publie quatre
 /// `core.export.part_ready` par l'outbox. Rejoué : mêmes noms d'objets, mêmes événements.
 pub async fn write_parts(
     tx: &mut PgConnection,
@@ -64,6 +64,17 @@ pub async fn write_parts(
     .bind(user_id)
     .fetch_all(&mut *tx)
     .await?;
+    let memberships = sqlx::query(
+        "SELECT s.id::text, s.kind, s.name, m.nickname, \
+                COALESCE(g.admin_id = m.user_id, false)::text, \
+                to_char(m.joined_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+         FROM members m JOIN spaces s ON s.id = m.space_id \
+         LEFT JOIN groups g ON g.space_id = s.id \
+         WHERE m.user_id = $1 ORDER BY m.joined_at, s.id",
+    )
+    .bind(user_id)
+    .fetch_all(&mut *tx)
+    .await?;
 
     let parts = [
         (
@@ -90,6 +101,20 @@ pub async fn write_parts(
                     "deleted_at",
                 ],
                 &text_rows(&messages, 7),
+            )?,
+        ),
+        (
+            "core.memberships",
+            export::csv(
+                &[
+                    "space_id",
+                    "kind",
+                    "name",
+                    "nickname",
+                    "is_admin",
+                    "joined_at",
+                ],
+                &text_rows(&memberships, 6),
             )?,
         ),
     ];

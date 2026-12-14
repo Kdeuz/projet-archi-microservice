@@ -32,3 +32,24 @@ pub(crate) async fn record(
     .map_err(internal)?;
     Ok(())
 }
+
+/// Remplace l'identifiant `user` par `pseudonym` dans `actor_id` et `target_user_id` (E03-REQ-42).
+/// Le pseudonyme ne survit pas à l'appel de l'appelant : il n'est jamais stocké.
+pub(crate) async fn pseudonymize(
+    conn: &mut PgConnection,
+    user: Uuid,
+    pseudonym: Uuid,
+) -> Result<(), Problem> {
+    for sql in [
+        "UPDATE audit_log SET actor_id = $2 WHERE actor_id = $1",
+        "UPDATE audit_log SET target_user_id = $2 WHERE target_user_id = $1",
+    ] {
+        sqlx::query(sql)
+            .bind(user)
+            .bind(pseudonym)
+            .execute(&mut *conn)
+            .await
+            .map_err(internal)?;
+    }
+    Ok(())
+}
