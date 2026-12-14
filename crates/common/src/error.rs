@@ -45,6 +45,8 @@ pub enum ProblemCode {
     ServerLimitReached,
     LayoutFull,
     LayoutOutdated,
+    RolesFull,
+    RolesOutdated,
     OwnerCannotLeave,
     InviteExpired,
 }
@@ -88,6 +90,8 @@ impl ProblemCode {
             Self::ServerLimitReached => "server_limit_reached",
             Self::LayoutFull => "layout_full",
             Self::LayoutOutdated => "layout_outdated",
+            Self::RolesFull => "roles_full",
+            Self::RolesOutdated => "roles_outdated",
             Self::OwnerCannotLeave => "owner_cannot_leave",
             Self::InviteExpired => "invite_expired",
         }
@@ -112,6 +116,8 @@ impl ProblemCode {
             | Self::ServerLimitReached
             | Self::LayoutFull
             | Self::LayoutOutdated
+            | Self::RolesFull
+            | Self::RolesOutdated
             | Self::OwnerCannotLeave
             | Self::MessageRemoved => StatusCode::CONFLICT,
             Self::InvalidCredentials | Self::Unauthenticated => StatusCode::UNAUTHORIZED,
@@ -171,6 +177,8 @@ impl ProblemCode {
             Self::ServerLimitReached => "Server limit reached",
             Self::LayoutFull => "Layout full",
             Self::LayoutOutdated => "Layout outdated",
+            Self::RolesFull => "Roles full",
+            Self::RolesOutdated => "Roles outdated",
             Self::OwnerCannotLeave => "Owner cannot leave",
             Self::InviteExpired => "Invite expired",
         }

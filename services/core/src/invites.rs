@@ -20,8 +20,8 @@ use uuid::Uuid;
 use crate::{
     conversations::{internal, not_found},
     delivery::Deliveries,
-    members, profiles,
-    spaces::{parse_space_id, space_json, validation},
+    members, permissions, profiles,
+    spaces::{lock_space, parse_space_id, space_json, validation},
     state::AppState,
     ts,
 };
@@ -131,8 +131,10 @@ async fn create_invite(
 ) -> Result<Response, Problem> {
     let me = auth.user_id;
     let space_id = parse_space_id(&raw)?;
-    let mut conn = state.pool.acquire().await.map_err(internal)?;
-    require_server_member(&mut conn, space_id, me).await?;
+    let mut tx = state.pool.begin().await.map_err(internal)?;
+    lock_space(&mut tx, space_id, me).await?;
+    require_server_member(&mut tx, space_id, me).await?;
+    permissions::require(&mut tx, space_id, me, "invite_members").await?;
 
     let fields = if body.is_empty() {
         Map::new()
@@ -163,7 +165,7 @@ async fn create_invite(
         .bind(me)
         .bind(max_age)
         .bind(max_uses.map(|n| n as i32))
-        .execute(&mut *conn)
+        .execute(&mut *tx)
         .await
         .map_err(internal)?
         .rows_affected();
@@ -173,9 +175,10 @@ async fn create_invite(
                 invite_columns()
             )))
             .bind(&code)
-            .fetch_one(&mut *conn)
+            .fetch_one(&mut *tx)
             .await
             .map_err(internal)?;
+            tx.commit().await.map_err(internal)?;
             return Ok((StatusCode::CREATED, Json(invite_json(&row))).into_response());
         }
     }
@@ -327,7 +330,7 @@ async fn accept(
     .await
     .map_err(internal)?;
     if member {
-        let space = space_json(&mut tx, &[space_id])
+        let space = space_json(&mut tx, &[space_id], me)
             .await?
             .pop()
             .ok_or_else(not_found)?;
@@ -346,7 +349,7 @@ async fn accept(
         .execute(&mut *tx)
         .await
         .map_err(internal)?;
-    let space = space_json(&mut tx, &[space_id])
+    let space = space_json(&mut tx, &[space_id], me)
         .await?
         .pop()
         .ok_or_else(not_found)?;

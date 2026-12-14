@@ -21,6 +21,7 @@ use crate::{
     delivery::Deliveries,
     messages::parse_body,
     pairs::Pair,
+    permissions::{self, Effective},
     profiles,
     state::AppState,
 };
@@ -114,14 +115,66 @@ pub(crate) async fn require_group(conn: &mut PgConnection, space_id: Uuid) -> Re
     }
 }
 
-/// Les espaces `ids`, au format `space`, dans l'ordre de création (`spaces.id`, UUIDv7).
+/// Les espaces `ids`, au format `space` vu par `viewer` (`my_permissions`, `my_rank`, AD-65), dans
+/// l'ordre de création (`spaces.id`, UUIDv7).
 pub(crate) async fn space_json(
     conn: &mut PgConnection,
     ids: &[Uuid],
+    viewer: Uuid,
 ) -> Result<Vec<Value>, Problem> {
+    let mut spaces = space_base(conn, ids).await?;
+    let rights = permissions::effective_in(conn, ids, viewer).await?;
+    for space in &mut spaces {
+        let id: Option<Uuid> = space["space_id"].as_str().and_then(|s| s.parse().ok());
+        decorate(space, id.and_then(|id| rights.get(&id)));
+    }
+    Ok(spaces)
+}
+
+/// Ajoute `my_permissions` et `my_rank` ; sans droit connu : aucun droit, rang 0.
+fn decorate(space: &mut Value, effective: Option<&Effective>) {
+    match effective {
+        Some(e) => {
+            space["my_permissions"] = json!(e.permissions);
+            space["my_rank"] = e.rank.json();
+        }
+        None => {
+            space["my_permissions"] = json!([]);
+            space["my_rank"] = json!(0);
+        }
+    }
+}
+
+/// Trame `space.updated` vers chaque membre de `users`, avec ses propres droits. Les droits se
+/// lisent sur `conn`, dans la transaction qui a écrit.
+pub(crate) async fn push_space_updated(
+    conn: &mut PgConnection,
+    deliveries: &mut Deliveries,
+    space_id: Uuid,
+    users: &[Uuid],
+) -> Result<(), Problem> {
+    if users.is_empty() {
+        return Ok(());
+    }
+    let base = space_base(conn, &[space_id])
+        .await?
+        .pop()
+        .ok_or_else(not_found)?;
+    let rights = permissions::all_members(conn, space_id).await?;
+    for user in users {
+        let mut space = base.clone();
+        decorate(&mut space, rights.get(user));
+        deliveries.push(*user, "space.updated", json!({ "space": space }));
+    }
+    Ok(())
+}
+
+/// `space` sans les droits du spectateur.
+async fn space_base(conn: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<Value>, Problem> {
     let rows = sqlx::query(
         "SELECT s.id, s.kind, s.name, s.icon_file_id, s.background_file_id, \
                 c.id AS conversation_id, g.admin_id, g.add_policy, sv.owner_id, \
+                sv.default_permissions, \
                 (SELECT count(*) FROM members m WHERE m.space_id = s.id) AS member_count \
          FROM spaces s LEFT JOIN groups g ON g.space_id = s.id \
          LEFT JOIN servers sv ON sv.space_id = s.id \
@@ -145,7 +198,10 @@ pub(crate) async fn space_json(
                 "member_count": r.get::<i64, _>("member_count"),
             });
             if let Some(owner_id) = r.get::<Option<Uuid>, _>("owner_id") {
-                space["server"] = json!({ "owner_id": owner_id });
+                space["server"] = json!({
+                    "owner_id": owner_id,
+                    "default_permissions": r.get::<Option<Vec<String>>, _>("default_permissions"),
+                });
             } else {
                 space["group"] = json!({
                     "admin_id": r.get::<Option<Uuid>, _>("admin_id"),
@@ -248,16 +304,13 @@ async fn create_group(
         .execute(&mut *tx)
         .await
         .map_err(internal)?;
-    let space = space_json(&mut tx, &[space_id])
+    let space = space_json(&mut tx, &[space_id], me)
         .await?
         .pop()
         .ok_or_else(|| Problem::internal("espace créé introuvable"))?;
-    tx.commit().await.map_err(internal)?;
-
     let mut deliveries = Deliveries::default();
-    for user in &everyone {
-        deliveries.push(*user, "space.updated", json!({ "space": space }));
-    }
+    push_space_updated(&mut tx, &mut deliveries, space_id, &everyone).await?;
+    tx.commit().await.map_err(internal)?;
     deliveries.publish(&state.nats).await;
     Ok((StatusCode::CREATED, Json(space)).into_response())
 }
@@ -273,7 +326,7 @@ async fn list_spaces(
         .await
         .map_err(internal)?;
     let mut conn = state.pool.acquire().await.map_err(internal)?;
-    let spaces = space_json(&mut conn, &ids).await?;
+    let spaces = space_json(&mut conn, &ids, auth.user_id).await?;
     Ok(Json(json!({ "spaces": spaces })))
 }
 
@@ -296,7 +349,7 @@ async fn get_space(
         return Err(not_found());
     }
     let mut conn = state.pool.acquire().await.map_err(internal)?;
-    let space = space_json(&mut conn, &[space_id])
+    let space = space_json(&mut conn, &[space_id], auth.user_id)
         .await?
         .pop()
         .ok_or_else(not_found)?;
@@ -351,13 +404,6 @@ pub(crate) async fn member_ids(
     .map_err(internal)
 }
 
-/// Trame `space.updated` vers chaque membre de `users`.
-pub(crate) fn push_space_updated(deliveries: &mut Deliveries, users: &[Uuid], space: &Value) {
-    for user in users {
-        deliveries.push(*user, "space.updated", json!({ "space": space }));
-    }
-}
-
 #[derive(Deserialize)]
 struct PolicyBody {
     add_policy: String,
@@ -386,15 +432,14 @@ async fn update_group(
         .execute(&mut *tx)
         .await
         .map_err(internal)?;
-    let space = space_json(&mut tx, &[space_id])
+    let space = space_json(&mut tx, &[space_id], me)
         .await?
         .pop()
         .ok_or_else(not_found)?;
     let users = member_ids(&mut tx, space_id).await?;
-    tx.commit().await.map_err(internal)?;
-
     let mut deliveries = Deliveries::default();
-    push_space_updated(&mut deliveries, &users, &space);
+    push_space_updated(&mut tx, &mut deliveries, space_id, &users).await?;
+    tx.commit().await.map_err(internal)?;
     deliveries.publish(&state.nats).await;
     Ok(Json(space))
 }
@@ -431,7 +476,7 @@ async fn transfer_admin(
     }
     if target == me {
         // Déjà le seul admin : rien à écrire, rien à livrer.
-        let space = space_json(&mut tx, &[space_id])
+        let space = space_json(&mut tx, &[space_id], me)
             .await?
             .pop()
             .ok_or_else(not_found)?;
@@ -452,15 +497,14 @@ async fn transfer_admin(
         None,
     )
     .await?;
-    let space = space_json(&mut tx, &[space_id])
+    let space = space_json(&mut tx, &[space_id], me)
         .await?
         .pop()
         .ok_or_else(not_found)?;
     let users = member_ids(&mut tx, space_id).await?;
-    tx.commit().await.map_err(internal)?;
-
     let mut deliveries = Deliveries::default();
-    push_space_updated(&mut deliveries, &users, &space);
+    push_space_updated(&mut tx, &mut deliveries, space_id, &users).await?;
+    tx.commit().await.map_err(internal)?;
     deliveries.publish(&state.nats).await;
     Ok(Json(space))
 }

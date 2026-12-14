@@ -22,3 +22,6 @@
 - source_plan: `docs/initiative-messagerie/tickets/epic-serveurs-et-salons/tickets/story-backend-membres-presence-et-proprietaire-plan.md`
   summary: Ajouter `422: validation_failed` (corps illisible) à la ligne `PUT /servers/{space_id}/owner` de `contract.yaml` (E04).
   evidence: `transfer_owner` passe par `parse_body`, qui rend `422` ; le contrat ne liste que `200`, `403` et `404` pour cette route, alors que d'autres routes listent leur `422`.
+- source_plan: `docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/tickets/story-backend-roles-et-droits-dans-un-serveur-plan.md`
+  summary: AD-59 fait monter le rang de chaque détenteur de rôle à chaque création de rôle, si bien qu'un gestionnaire des rôles de rang 1 dépasse, en créant un rôle, les membres à droits en propre (rang fixe 1).
+  evidence: rang = position max des rôles, nouveau rôle en position 1 avec décalage des autres, droits en propre = rang 1 (arch-epic E05, AD-59) ; constaté à la relecture de la story 5.1. Winston doit trancher : rang relatif, rang des droits en propre, ou contrôle de hiérarchie à la création.

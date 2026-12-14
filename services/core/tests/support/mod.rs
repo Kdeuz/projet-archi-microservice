@@ -106,6 +106,15 @@ impl Frames {
     }
 }
 
+/// `space` sans `my_permissions` ni `my_rank` : la vue d'un autre destinataire se compare ainsi.
+pub fn without_rights(space: &Value) -> Value {
+    let mut space = space.clone();
+    let map = space.as_object_mut().unwrap();
+    map.remove("my_permissions");
+    map.remove("my_rank");
+    space
+}
+
 /// Résumé `(type, statut, autre utilisateur)` d'une trame d'amitié.
 pub fn friendship(frame: &Value) -> (String, String, Uuid) {
     (

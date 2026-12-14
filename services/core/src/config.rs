@@ -30,6 +30,10 @@ pub struct Config {
     pub server_max_channels: usize,
     pub server_max_categories: usize,
     pub layout_name_max_chars: usize,
+    /// Rôles d'un serveur.
+    pub server_max_roles: usize,
+    /// Longueur maximale du nom d'un rôle, en valeurs scalaires Unicode.
+    pub role_name_max_chars: usize,
     /// Longueur maximale du nom d'un espace, en valeurs scalaires Unicode.
     pub space_name_max_chars: usize,
     /// Longueur maximale d'un pseudo de groupe, en valeurs scalaires Unicode.
@@ -92,6 +96,8 @@ impl Config {
             server_max_channels: number("SERVER_MAX_CHANNELS", 100)? as usize,
             server_max_categories: number("SERVER_MAX_CATEGORIES", 50)? as usize,
             layout_name_max_chars: number("LAYOUT_NAME_MAX_CHARS", 100)? as usize,
+            server_max_roles: number("SERVER_MAX_ROLES", 50)? as usize,
+            role_name_max_chars: number("ROLE_NAME_MAX_CHARS", 100)? as usize,
             space_name_max_chars: number("SPACE_NAME_MAX_CHARS", 100)? as usize,
             nickname_max_chars: number("NICKNAME_MAX_CHARS", 32)? as usize,
             history_page_default: number("HISTORY_PAGE_DEFAULT", 50)? as i64,

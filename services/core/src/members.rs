@@ -23,11 +23,11 @@ use crate::{
     delivery::Deliveries,
     messages::parse_body,
     pairs::Pair,
+    permissions,
     presence::{self, Status},
     profiles,
     spaces::{
         lock_space, member_ids, parse_space_id, push_space_updated, require_admin, require_manager,
-        space_json,
     },
     state::AppState,
     ts,
@@ -52,7 +52,7 @@ fn validation(field: &str) -> Problem {
 }
 
 /// Membres de l'espace, au format `member` sans `presence`, filtrés par `user` si présent.
-async fn member_json(
+pub(crate) async fn member_json(
     conn: &mut PgConnection,
     space_id: Uuid,
     user: Option<Uuid>,
@@ -60,7 +60,11 @@ async fn member_json(
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT m.space_id, m.user_id, p.username, p.avatar_file_id, m.nickname, \
                 COALESCE(g.admin_id = m.user_id, false) AS is_admin, \
-                COALESCE(sv.owner_id = m.user_id, false) AS is_owner, {} AS joined_at \
+                COALESCE(sv.owner_id = m.user_id, false) AS is_owner, m.permissions, \
+                COALESCE((SELECT array_agg(mr.role_id ORDER BY r.position) \
+                          FROM member_roles mr JOIN roles r ON r.id = mr.role_id AND r.space_id = mr.space_id \
+                          WHERE mr.space_id = m.space_id AND mr.user_id = m.user_id), \
+                         ARRAY[]::uuid[]) AS role_ids, {} AS joined_at \
          FROM members m LEFT JOIN groups g ON g.space_id = m.space_id \
          LEFT JOIN servers sv ON sv.space_id = m.space_id \
          LEFT JOIN profile_copies p ON p.user_id = m.user_id \
@@ -84,20 +88,30 @@ async fn member_json(
                 "nickname": r.get::<Option<String>, _>("nickname"),
                 "is_admin": r.get::<bool, _>("is_admin"),
                 "is_owner": r.get::<bool, _>("is_owner"),
+                "role_ids": r.get::<Vec<Uuid>, _>("role_ids"),
+                "permissions": r.get::<Vec<String>, _>("permissions"),
                 "joined_at": r.get::<String, _>("joined_at"),
             })
         })
         .collect())
 }
 
-async fn one_member(conn: &mut PgConnection, space_id: Uuid, user: Uuid) -> Result<Value, Problem> {
+pub(crate) async fn one_member(
+    conn: &mut PgConnection,
+    space_id: Uuid,
+    user: Uuid,
+) -> Result<Value, Problem> {
     member_json(conn, space_id, Some(user))
         .await?
         .pop()
         .ok_or_else(not_found)
 }
 
-async fn is_member(conn: &mut PgConnection, space_id: Uuid, user: Uuid) -> Result<bool, Problem> {
+pub(crate) async fn is_member(
+    conn: &mut PgConnection,
+    space_id: Uuid,
+    user: Uuid,
+) -> Result<bool, Problem> {
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM members WHERE space_id = $1 AND user_id = $2)")
         .bind(space_id)
         .bind(user)
@@ -159,7 +173,9 @@ async fn add_member(
         .fetch_one(&mut *tx)
         .await
         .map_err(internal)?;
-    if !is_server {
+    if is_server {
+        permissions::require(&mut tx, space_id, me, "invite_members").await?;
+    } else {
         let (admin, policy): (Uuid, String) =
             sqlx::query_as("SELECT admin_id, add_policy FROM groups WHERE space_id = $1")
                 .bind(space_id)
@@ -226,18 +242,13 @@ async fn add_member(
         .await
         .map_err(internal)?;
     let member = one_member(&mut tx, space_id, target).await?;
-    let space = space_json(&mut tx, &[space_id])
-        .await?
-        .pop()
-        .ok_or_else(not_found)?;
     let users = member_ids(&mut tx, space_id).await?;
-    tx.commit().await.map_err(internal)?;
-
     let mut deliveries = Deliveries::default();
     for user in &users {
         deliveries.push(*user, "member.updated", json!({ "member": member }));
     }
-    deliveries.push(target, "space.updated", json!({ "space": space }));
+    push_space_updated(&mut tx, &mut deliveries, space_id, &[target]).await?;
+    tx.commit().await.map_err(internal)?;
     deliveries.publish(&state.nats).await;
     Ok((StatusCode::CREATED, Json(member)).into_response())
 }
@@ -279,15 +290,11 @@ pub(crate) async fn join_server(
         .await
         .map_err(internal)?;
     let member = one_member(&mut *tx, space_id, user).await?;
-    let space = space_json(&mut *tx, &[space_id])
-        .await?
-        .pop()
-        .ok_or_else(not_found)?;
     let users = member_ids(&mut *tx, space_id).await?;
     for u in &users {
         deliveries.push(*u, "member.updated", json!({ "member": member }));
     }
-    deliveries.push(user, "space.updated", json!({ "space": space }));
+    push_space_updated(&mut *tx, deliveries, space_id, &[user]).await?;
     Ok(member)
 }
 
@@ -352,26 +359,17 @@ pub(crate) async fn remove_member(
                 .await
                 .map_err(internal)?;
         }
-        let space = if was_admin || was_owner {
-            if was_admin {
-                // `member_ids` est trié par `(joined_at, user_id)` : le premier est le plus ancien.
-                let admin = successor.unwrap_or(remaining[0]);
-                sqlx::query("UPDATE groups SET admin_id = $2 WHERE space_id = $1")
-                    .bind(space_id)
-                    .bind(admin)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(internal)?;
-            }
-            Some(
-                space_json(&mut *tx, &[space_id])
-                    .await?
-                    .pop()
-                    .ok_or_else(not_found)?,
-            )
-        } else {
-            None
-        };
+        let space_changed = was_admin || was_owner;
+        if was_admin {
+            // `member_ids` est trié par `(joined_at, user_id)` : le premier est le plus ancien.
+            let admin = successor.unwrap_or(remaining[0]);
+            sqlx::query("UPDATE groups SET admin_id = $2 WHERE space_id = $1")
+                .bind(space_id)
+                .bind(admin)
+                .execute(&mut *tx)
+                .await
+                .map_err(internal)?;
+        }
         for member in &remaining {
             deliveries.push(
                 *member,
@@ -379,8 +377,8 @@ pub(crate) async fn remove_member(
                 json!({ "space_id": space_id, "user_id": user }),
             );
         }
-        if let Some(space) = space {
-            push_space_updated(deliveries, &remaining, &space);
+        if space_changed {
+            push_space_updated(&mut *tx, deliveries, space_id, &remaining).await?;
         }
     }
     Ok(was_admin)
