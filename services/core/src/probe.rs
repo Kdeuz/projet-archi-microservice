@@ -104,8 +104,11 @@ async fn latency_samples(
          SELECT m.id, $3, s.ms::int \
          FROM unnest($1::uuid[], $2::bigint[]) AS s(id, ms) \
          JOIN messages m ON m.id = s.id \
-         JOIN dm_pairs d ON d.conversation_id = m.conversation_id \
-         WHERE ($3 = d.user_low OR $3 = d.user_high) \
+         JOIN conversations cv ON cv.id = m.conversation_id \
+         LEFT JOIN dm_pairs d ON d.conversation_id = cv.id \
+         WHERE ($3 = d.user_low OR $3 = d.user_high \
+                OR (cv.kind = 'channel' AND EXISTS (SELECT 1 FROM members mb \
+                    WHERE mb.space_id = cv.space_id AND mb.user_id = $3))) \
            AND m.author_id IS DISTINCT FROM $3 \
            AND s.ms BETWEEN 0 AND $4",
     )

@@ -17,7 +17,9 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use common::consumer::{self, Envelope};
-use core_service::{config::Config, events, presence, router, signals, state::AppState};
+use core_service::{
+    config::Config, events, moderation::ModerationGate, presence, router, signals, state::AppState,
+};
 use ed25519_dalek::SigningKey;
 use futures_util::StreamExt;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
@@ -120,6 +122,8 @@ pub struct Core {
     pub pool: PgPool,
     pub nats: async_nats::Client,
     pub store: async_nats::jetstream::object_store::ObjectStore,
+    /// Porte de modération de l'état, pour lire son compteur d'appels.
+    pub moderation: Arc<ModerationGate>,
 }
 
 impl Drop for Core {
@@ -146,6 +150,7 @@ impl Core {
         .unwrap();
         let nats = async_nats::connect(&config.nats_url).await.unwrap();
         let state = AppState::new(pool.clone(), &config, nats.clone()).unwrap();
+        let moderation = state.moderation.clone();
         // Chaque test a son groupe de file : les `gateway.presence.changed` des autres tests
         // ne doivent pas lui être volés, ni les siens.
         let subscriber = tokio::spawn(presence::run_subscriber(
@@ -163,6 +168,7 @@ impl Core {
             .unwrap();
         Self {
             store,
+            moderation,
             subscriber,
             typing_subscriber,
             app: router(state),
@@ -382,6 +388,54 @@ impl Core {
                 .unwrap(),
         )
         .await
+    }
+}
+
+/// A crée le serveur « Club » ; A ami de B et de D, B ami de C, C non ami de A. B et C ajoutés.
+/// Rend `(space, conv)` ; les trames de création et d'ajout ne sont pas écoutées.
+pub struct Club {
+    pub a: Uuid,
+    pub b: Uuid,
+    pub c: Uuid,
+    pub t: Uuid,
+    pub space: Uuid,
+    pub conv: Uuid,
+}
+
+pub async fn club(core: &Core) -> Club {
+    let a = core.user("alice").await;
+    let b = core.user("bob").await;
+    let c = core.user("carol").await;
+    let t = core.user("tom").await;
+    core.make_friends(a, b, "bob").await;
+    core.make_friends(b, c, "carol").await;
+    let r = core
+        .call("POST", "/servers", a, Some(json!({ "name": "Club" })))
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    let space: Uuid = r.body["space_id"].as_str().unwrap().parse().unwrap();
+    let path = format!("/spaces/{space}/members");
+    let r = core
+        .call("POST", &path, a, Some(json!({ "user_id": b })))
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    let r = core
+        .call("POST", &path, b, Some(json!({ "user_id": c })))
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    let r = core.get(&format!("/servers/{space}/channels"), a).await;
+    let conv = r.body["channels"][0]["conversation_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    Club {
+        a,
+        b,
+        c,
+        t,
+        space,
+        conv,
     }
 }
 
