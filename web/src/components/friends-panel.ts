@@ -11,6 +11,7 @@ import { usernameError } from '../lib/validation.ts';
 import { sharedStyles } from '../styles/shared.ts';
 import type { TextField } from './text-field.ts';
 import './text-field.ts';
+import './user-avatar.ts';
 
 const DOT: Record<string, string> = {
   online: 'var(--success)', away: 'var(--warn)', dnd: 'var(--danger)', offline: 'var(--muted)',
@@ -197,6 +198,7 @@ export class FriendsPanel extends LitElement {
       ${this.friendList.length === 0
         ? html`<p class="empty">Tu n'as pas encore d'ami.</p>`
         : html`<ul>${this.friendList.map((f) => html`<li>
+            <user-avatar .fileId=${f.avatar_file_id} .size=${32}></user-avatar>
             <span class="who">${this.name(f.username)}</span>
             <span class="pres"><span class="dot" aria-hidden="true" style="background:${DOT[f.presence ?? ''] ?? 'transparent'};${f.presence ? '' : 'border:1px solid var(--muted)'}"></span>${presenceLabel(f.presence)}</span>
             ${this.btn(`m${f.user_id}`, 'Message', () => this.openMessage(f))}
