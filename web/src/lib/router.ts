@@ -1,10 +1,25 @@
 // Routeur minimal sur `URLPattern`, avec l'API History.
-export type RouteName = 'register' | 'login' | 'verify-email' | 'home' | 'not-found';
+export type RouteName =
+  | 'register'
+  | 'login'
+  | 'verify-email'
+  | 'forgot-password'
+  | 'reset-password'
+  | 'change-password'
+  | 'confirm-email'
+  | 'settings'
+  | 'home'
+  | 'not-found';
 
 const patterns: [RouteName, URLPattern][] = [
   ['register', new URLPattern({ pathname: '/register' })],
   ['login', new URLPattern({ pathname: '/login' })],
   ['verify-email', new URLPattern({ pathname: '/verify-email' })],
+  ['forgot-password', new URLPattern({ pathname: '/forgot-password' })],
+  ['reset-password', new URLPattern({ pathname: '/reset-password' })],
+  ['change-password', new URLPattern({ pathname: '/change-password' })],
+  ['confirm-email', new URLPattern({ pathname: '/confirm-email' })],
+  ['settings', new URLPattern({ pathname: '/settings' })],
   ['home', new URLPattern({ pathname: '/' })],
 ];
 

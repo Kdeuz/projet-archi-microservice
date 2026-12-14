@@ -6,7 +6,7 @@ version: 1.1.0
 category: delivery
 status: final
 created: "2026-12-11"
-updated: "2026-12-11"
+updated: "2026-12-14"
 companions:
   - contract.yaml
 sources:
@@ -305,7 +305,7 @@ Les livraisons `member.left` et `space.updated` partent après le commit du cons
 - **Binds:** E03, E04, E05
 - **Prevents:** un message livré à un membre exclu dans la même seconde ; un groupe qui dépasse 10 membres ; un interblocage entre envoi et suppression du compte.
 - **Rule:** chaque changement d'appartenance ou de réglage prend `SELECT … FROM spaces WHERE id = $1 FOR UPDATE`. Chaque écriture de message dans un espace prend la même ligne en `FOR SHARE`.
-- **Rule:** l'ordre des verrous est fixe : ligne `spaces`, verrou de paire (AD-31), `profile_copies`, puis ligne `conversations` par l'incrément de `seq`. C'est l'ordre du code de E02. Plusieurs espaces se verrouillent par `id` croissant.
+- **Rule:** l'ordre des verrous est fixe : ligne `spaces`, verrou de paire (AD-31), `profile_copies`, puis ligne `conversations` par l'incrément de `seq`. C'est l'ordre du code de E02. Plusieurs espaces se verrouillent par `id` croissant. E04 insère la ligne `invites` après le verrou de paire (AD-48 de l'[arch-epic de E04](../../epic-serveurs-et-salons/arch-epic-serveurs-et-salons/arch-epic-serveurs-et-salons.md)).
 - **Rule:** le consommateur de suppression du compte verrouille les espaces du compte avant `profile_copies` du compte. Amende AD-34 : voir [Spine impact and deferred](#spine-impact-and-deferred).
 - **Why:** un message commité avant un retrait atteint le membre ; un message qui suit lui est refusé. AD-34 garde sa règle sur `profile_copies`.
 
@@ -358,7 +358,7 @@ Les livraisons `member.left` et `space.updated` partent après le commit du cons
 - **Prevents:** un membre qui ne voit pas la présence d'un co-membre non ami ; une présence gardée dans `core`.
 - **Rule:** `core` livre `presence.updated` à l'union des amis acceptés et des co-membres de groupe, sans doublon.
 - **Rule:** `GET /spaces/{id}/members` lit la présence par `rpc.gateway.presence.query`, comme `GET /friends` (AD-32).
-- **Rule:** E04 décide si la présence s'étend aux co-membres d'un serveur.
+- **Rule:** la présence s'étend aux co-membres d'un serveur : tranché par AD-50 de l'[arch-epic de E04](../../epic-serveurs-et-salons/arch-epic-serveurs-et-salons/arch-epic-serveurs-et-salons.md) le 2026-12-14.
 - **Why:** « Done when » du ticket et E01-REQ-33. Un serveur peut compter des milliers de membres : E04 en mesure le coût.
 
 ### AD-45 — Taille et composition du groupe

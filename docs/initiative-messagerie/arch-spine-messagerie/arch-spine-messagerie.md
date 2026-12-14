@@ -6,7 +6,7 @@ version: 1.1.0
 category: delivery
 status: final
 created: "2026-12-08"
-updated: "2026-12-11"
+updated: "2026-12-14"
 sources:
   - AGENTS.md
   - docs/README.md
@@ -474,15 +474,16 @@ erDiagram
 | Signaux de présence et de saisie | écrit | E01, E02 | [contract.yaml de E01](../tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/contract.yaml), [contract.yaml de E02](../tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml) |
 | Événements WebSocket vers le client | écrit | E02 | [contract.yaml](../tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml) |
 | Événements de Message, `seq`, resynchronisation | écrit | E02 | [contract.yaml](../tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml) |
-| API HTTP de `core` | écrit | E02 ; E03 à E10 l'étendent | [contract.yaml de E02](../tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml), [contract.yaml de E03](../tickets/epic-groupes-prives/arch-epic-groupes-prives/contract.yaml) |
-| Espace, Membre, images d'espace, journal d'audit | écrit | E03 ; E04 et E05 l'étendent | [contract.yaml](../tickets/epic-groupes-prives/arch-epic-groupes-prives/contract.yaml) |
-| Porte de modération : états `pending` et `in_review` | à écrire | E04 ; E09 y branche le score | `arch-epic` de E04 (à créer) |
+| API HTTP de `core` | écrit | E02 ; E03 à E10 l'étendent | [contract.yaml de E02](../tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml), [contract.yaml de E03](../tickets/epic-groupes-prives/arch-epic-groupes-prives/contract.yaml), [contract.yaml de E04](../tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/contract.yaml) |
+| Espace, Membre, images d'espace, journal d'audit | écrit | E03 ; E04 et E05 l'étendent | [contract.yaml de E03](../tickets/epic-groupes-prives/arch-epic-groupes-prives/contract.yaml), [contract.yaml de E04](../tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/contract.yaml) |
+| Serveurs, salons, catégories, liens d'invitation | écrit | E04 ; E05 l'étend | [contract.yaml](../tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/contract.yaml) |
+| Porte de modération : états `pending` et `in_review` | écrit (couture vide ; états réservés à E09) | E04 ; E09 y branche le score | [contract.yaml](../tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/contract.yaml) |
 | Requête de score du `classifier` | à écrire | E09 | `arch-epic` de E09 (à créer) |
 | Webhook entrant | à écrire | E10 | `arch-epic` de E10 (à créer) |
 
 ## Capability map
 
-Les décisions qui lient `all` valent pour chaque epic : AD-1, AD-2, AD-3, AD-4, AD-6, AD-7, AD-11, AD-15, AD-17, AD-18. S'y ajoutent trois décisions de l'[arch-epic de E01](../tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/arch-epic-comptes-et-profils.md) : flux JetStream par producteur (AD-19), jeton d'accès EdDSA (AD-20), export par Object Store (AD-28). L'avatar lisible par tout utilisateur connecté (AD-27) lie E02 à E10. De l'[arch-epic de E02](../tickets/epic-amis-et-mp/arch-epic-amis-et-mp/arch-epic-amis-et-mp.md) : changement numéroté et resynchronisation (AD-29), livraison directe après le commit (AD-30), messages d'un compte supprimé anonymisés (AD-34) et envoi idempotent (AD-36) lient E02 à E10 selon leurs `Binds`. De l'[arch-epic de E03](../tickets/epic-groupes-prives/arch-epic-groupes-prives/arch-epic-groupes-prives.md) : Espace et Membre génériques (AD-37), accès par l'appartenance (AD-38), verrou d'espace (AD-39), retrait par l'état `removed` (AD-41) et journal d'audit (AD-42) lient E03 à E09 selon leurs `Binds`. La colonne « Décisions propres » liste les autres, d'après leurs `Binds`.
+Les décisions qui lient `all` valent pour chaque epic : AD-1, AD-2, AD-3, AD-4, AD-6, AD-7, AD-11, AD-15, AD-17, AD-18. S'y ajoutent trois décisions de l'[arch-epic de E01](../tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/arch-epic-comptes-et-profils.md) : flux JetStream par producteur (AD-19), jeton d'accès EdDSA (AD-20), export par Object Store (AD-28). L'avatar lisible par tout utilisateur connecté (AD-27) lie E02 à E10. De l'[arch-epic de E02](../tickets/epic-amis-et-mp/arch-epic-amis-et-mp/arch-epic-amis-et-mp.md) : changement numéroté et resynchronisation (AD-29), livraison directe après le commit (AD-30), messages d'un compte supprimé anonymisés (AD-34) et envoi idempotent (AD-36) lient E02 à E10 selon leurs `Binds`. De l'[arch-epic de E03](../tickets/epic-groupes-prives/arch-epic-groupes-prives/arch-epic-groupes-prives.md) : Espace et Membre génériques (AD-37), accès par l'appartenance (AD-38), verrou d'espace (AD-39), retrait par l'état `removed` (AD-41) et journal d'audit (AD-42) lient E03 à E09 selon leurs `Binds`. De l'[arch-epic de E04](../tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/arch-epic-serveurs-et-salons.md) : propriétaire du serveur (AD-46), salons et catégories (AD-47), liens d'invitation (AD-48), porte de modération vide (AD-49), signaux dans un serveur (AD-50) et taille d'un serveur (AD-51) lient E04 à E10 selon leurs `Binds`. La colonne « Décisions propres » liste les autres, d'après leurs `Binds`.
 
 | Epic | Services | Décisions propres |
 |---|---|---|
@@ -503,7 +504,8 @@ Les décisions qui lient `all` valent pour chaque epic : AD-1, AD-2, AD-3, AD-4,
 |---|---|---|
 | Schémas de tables, routes et charges utiles | chaque epic | `arch-epic` de l'epic |
 | Service d'e-mail du serveur : Brevo ou Mailjet, offres gratuites sans carte d'après la [veille](../../veille/proxy-crates-email.md) ; Resend non confirmé | E01 | Premier envoi d'e-mail hors du PC local |
-| Livraison par conversation plutôt que par destinataire | E04 | Le test de charge de E04 manque OKR-1 Bon à 500 connectés |
+| Livraison par conversation plutôt que par destinataire | E04 | Le test de charge de E04 manque OKR-1 Bon à 500 connectés, en 10 serveurs de 50 membres (AD-51 de l'`arch-epic` de E04) |
+| Diffusion vers un serveur de plus de 50 membres, et présence d'un utilisateur dans beaucoup de serveurs | E08 | Le test de charge de E08, ou un p95 de production au-dessus de 300 ms |
 | Service qui envoie les Web Push | E08 | `arch-epic` de E08 |
 | Bornes en configuration : plafonds de la garde de sortie (E06), file du `classifier` (E09) | E06, E09 | `arch-epic` de chaque epic |
 | Moteur d'inférence et modèle du classifieur | E09 | Banc d'essai de E09, puis ADR |

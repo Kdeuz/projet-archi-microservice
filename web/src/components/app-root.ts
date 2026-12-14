@@ -6,6 +6,10 @@ import './register-page.ts';
 import './verify-page.ts';
 import './login-page.ts';
 import './home-page.ts';
+import './forgot-password-page.ts';
+import './password-page.ts';
+import './confirm-email-page.ts';
+import './settings-page.ts';
 
 @customElement('app-root')
 export class AppRoot extends LitElement {
@@ -17,6 +21,7 @@ export class AppRoot extends LitElement {
   @state() private route: RouteName = 'login';
   @state() private username = '';
   @state() private userId = '';
+  @state() private email = '';
   private seq = 0;
   private probing = false;
 
@@ -42,13 +47,14 @@ export class AppRoot extends LitElement {
       history.replaceState(null, '', '/login');
       route = 'login';
     }
-    if (route === 'home') {
+    if (route === 'home' || route === 'settings') {
       this.probing = true;
       try {
         const user = await me();
         if (seq !== this.seq) return;
         this.username = user.username;
         this.userId = user.id;
+        this.email = user.email;
       } catch {
         if (seq !== this.seq) return;
         history.replaceState(null, '', '/login');
@@ -68,6 +74,16 @@ export class AppRoot extends LitElement {
         return html`<register-page></register-page>`;
       case 'verify-email':
         return html`<verify-page></verify-page>`;
+      case 'forgot-password':
+        return html`<forgot-password-page></forgot-password-page>`;
+      case 'reset-password':
+        return html`<password-page mode="reset"></password-page>`;
+      case 'change-password':
+        return html`<password-page mode="change"></password-page>`;
+      case 'confirm-email':
+        return html`<confirm-email-page></confirm-email-page>`;
+      case 'settings':
+        return html`<settings-page .email=${this.email}></settings-page>`;
       case 'home':
         return html`<home-page .username=${this.username} .userId=${this.userId}></home-page>`;
       default:
