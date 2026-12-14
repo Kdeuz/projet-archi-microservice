@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError, NetworkError, type Friend, type Member, type Message, type Space } from './api.ts';
-import { addCandidates, applyPresence, canAdd, cleanText, imageCheck, panelErrorText, groupErrorText, groupTitle, memberName, seenBy, typingText } from './group.ts';
+import { addCandidates, applyPresence, authorLabel, canAdd, cleanText, imageCheck, panelErrorText, groupErrorText, groupTitle, memberName, seenBy, typingText } from './group.ts';
 
 const mem = (user_id: string, username: string | null, nickname: string | null = null) =>
   ({ user_id, username, nickname }) as Member;
@@ -11,9 +11,17 @@ const space = (name: string | null) => ({ name }) as Space;
 test('memberName', () => {
   assert.equal(memberName(members, 'a'), 'lea');
   assert.equal(memberName(members, 'b'), 'Tommy');
-  assert.equal(memberName(members, null), 'Compte supprimé');
-  assert.equal(memberName(members, 'c'), 'Compte supprimé');
+  assert.equal(memberName(members, null), 'Utilisateur supprimé');
+  assert.equal(memberName(members, 'c'), 'Utilisateur supprimé');
   assert.equal(memberName(members, 'zz'), 'Ancien membre');
+});
+
+test('authorLabel', () => {
+  const m = (author_id: string | null) => ({ author_id }) as Message;
+  assert.equal(authorLabel(m('a'), 'a', members), null);
+  assert.equal(authorLabel(m('b'), 'a', members), 'Tommy');
+  assert.equal(authorLabel(m(null), 'a', null), 'Utilisateur supprimé');
+  assert.equal(authorLabel(m('b'), 'a', null), null);
 });
 
 test('groupTitle', () => {
@@ -54,10 +62,9 @@ test('pickState : bornes 1 à 9', () => {
 });
 
 test('readDue', () => {
-  assert.equal(readDue(true, true, 5, 4), true);
-  assert.equal(readDue(true, true, 5, 5), false);
-  assert.equal(readDue(false, true, 5, 0), false);
-  assert.equal(readDue(true, false, 5, 0), false);
+  assert.equal(readDue(true, 5, 4), true);
+  assert.equal(readDue(true, 5, 5), false);
+  assert.equal(readDue(false, 5, 0), false);
 });
 
 test('typingDue : 3 s', () => {

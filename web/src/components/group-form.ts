@@ -2,6 +2,7 @@ import { LitElement, css, html, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import { ApiError, createGroup, friends, type Friend } from '../lib/api.ts';
 import { NETWORK_TEXT } from '../lib/friends.ts';
+import { DELETED_USER } from '../lib/dm.ts';
 import { groupErrorText, pickState } from '../lib/group.ts';
 import { sharedStyles } from '../styles/shared.ts';
 import './text-field.ts';
@@ -88,7 +89,7 @@ export class GroupForm extends LitElement {
             return html`<li><label>
               <input type="checkbox" .checked=${on} ?disabled=${!on && full}
                 @change=${(e: Event) => this.toggle(f.user_id, (e.target as HTMLInputElement).checked)} />
-              <span>${f.username ?? 'Compte supprimé'}</span></label></li>`;
+              <span>${f.username ?? DELETED_USER}</span></label></li>`;
           })}
         </ul>
         <p class="hint" role="status">${this.picked.size} sélectionné(s) sur 9${full ? ' : maximum atteint.' : '.'}</p>

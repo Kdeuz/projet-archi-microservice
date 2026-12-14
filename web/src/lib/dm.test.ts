@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError, NetworkError, type Conversation, type Message } from './api.ts';
-import { dmConversations, merge, messageErrorText, previewText, seqAction } from './dm.ts';
+import { dmConversations, merge, messageErrorText, previewText, seenId, seqAction } from './dm.ts';
 
 const msg = (id: string, seq: number, change = seq, content: string | null = id): Message => ({
   id, conversation_id: 'c', seq, last_change_seq: change, author_id: 'a',
@@ -45,4 +45,16 @@ test('messageErrorText', () => {
   assert.equal(messageErrorText(e(409, 'message_deleted')), 'Ce message ne peut plus être modifié.');
   assert.equal(messageErrorText(e(429, 'rate_limited', 12)), 'Trop de tentatives. Réessaie dans 12 s.');
   assert.equal(messageErrorText(e(500, 'x')), 'Une erreur est survenue. Réessaie.');
+});
+
+test('seenId', () => {
+  const mine = (id: string, seq: number) => ({ ...msg(id, seq), author_id: 'a' });
+  const his = (id: string, seq: number) => ({ ...msg(id, seq), author_id: 'b' });
+  const list = [mine('m1', 1), his('h2', 2), mine('m3', 3), mine('m5', 5)];
+  assert.equal(seenId(list, new Map(), 'a'), null);
+  assert.equal(seenId(list, new Map([['b', 0]]), 'a'), null);
+  assert.equal(seenId(list, new Map([['b', 2]]), 'a'), 'm1');
+  assert.equal(seenId(list, new Map([['b', 4]]), 'a'), 'm3');
+  assert.equal(seenId(list, new Map([['b', 9]]), 'a'), 'm5');
+  assert.equal(seenId(list, new Map([['a', 9]]), 'a'), null);
 });

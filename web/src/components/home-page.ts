@@ -4,7 +4,7 @@ import { ApiError, NetworkError, conversations, logout, spaceMembers, spaces, ty
 import { sharedStyles } from '../styles/shared.ts';
 import { navigate } from '../lib/router.ts';
 import { onFrame, startLive } from '../lib/live.ts';
-import { dmConversations, previewText } from '../lib/dm.ts';
+import { DELETED_USER, dmConversations, previewText } from '../lib/dm.ts';
 import { applyPresence, groupTitle, homeFrameEffect } from '../lib/group.ts';
 import { startProbe } from '../lib/probe.ts';
 import './friends-panel.ts';
@@ -135,8 +135,7 @@ export class HomePage extends LitElement {
     const o = this.open;
     const g = o?.spaceId ? this.groups.find((x) => x.space.space_id === o.spaceId) : undefined;
     if (!o || !g) return null;
-    const markers = this.convs.find((c) => c.conversation_id === o.conversationId)?.read_markers ?? [];
-    return { space: g.space, members: g.members, markers };
+    return { space: g.space, members: g.members };
   }
 
   private async out() {
@@ -159,7 +158,7 @@ export class HomePage extends LitElement {
     const o = this.open!;
     const group = this.groupInfo();
     const title = group ? groupTitle(group.space, group.members, this.userId) : o.peerName;
-    return html`<dm-view .conversationId=${o.conversationId} .peerName=${title} .myId=${this.userId} .group=${group}
+    return html`<dm-view .conversationId=${o.conversationId} .peerName=${title} .myId=${this.userId} .group=${group} .markers=${this.convs.find((c) => c.conversation_id === o.conversationId)?.read_markers ?? []}
       @group-changed=${(e: CustomEvent<{ left: boolean }>) => { if (e.detail.left) this.open = null; void this.loadAll(); }}
       @close-dm=${() => { this.open = null; void this.loadDms(); }}></dm-view>`;
   }
@@ -177,8 +176,8 @@ export class HomePage extends LitElement {
         <strong>Messages</strong>
         ${this.dms.length === 0
           ? html`<p class="hint">Aucune conversation.</p>`
-          : this.dms.map((c) => html`<button class="dm" @click=${() => { this.creating = false; this.open = { conversationId: c.conversation_id, peerName: c.peer?.username ?? 'Compte supprimé' }; }}>
-              <span style="display:flex;align-items:center;gap:var(--s2)"><user-avatar .fileId=${c.peer?.avatar_file_id ?? null} .size=${28}></user-avatar>${c.peer?.username ?? 'Compte supprimé'}</span><small>${previewText(c.last_message)}</small></button>`)}
+          : this.dms.map((c) => html`<button class="dm" @click=${() => { this.creating = false; this.open = { conversationId: c.conversation_id, peerName: c.peer?.username ?? DELETED_USER }; }}>
+              <span style="display:flex;align-items:center;gap:var(--s2)"><user-avatar .fileId=${c.peer?.avatar_file_id ?? null} .size=${28}></user-avatar>${c.peer?.username ?? DELETED_USER}</span><small>${previewText(c.last_message)}</small></button>`)}
         <strong style="margin-top:var(--s4)">Groupes</strong>
         ${this.groups.length === 0
           ? html`<p class="hint">Aucun groupe.</p>`

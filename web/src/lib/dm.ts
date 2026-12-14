@@ -41,3 +41,11 @@ export function messageErrorText(e: unknown): string {
   }
   return 'Une erreur est survenue. Réessaie.';
 }
+
+export const DELETED_USER = 'Utilisateur supprimé';
+
+/** Id du dernier message de `myId` lu par un autre utilisateur, sinon `null`. */
+export function seenId(messages: Message[], markers: Map<string, number>, myId: string): string | null {
+  const peer = Math.max(-1, ...[...markers].filter(([u]) => u !== myId).map(([, s]) => s));
+  return messages.findLast((m) => m.author_id === myId && m.seq <= peer)?.id ?? null;
+}
