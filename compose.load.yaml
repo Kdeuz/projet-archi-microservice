@@ -2,8 +2,8 @@
 services:
   identity:
     environment:
-      # Tous les logins de k6 viennent d'une seule IP, par `web`.
-      RATE_LOGIN_PER_IP_COUNT: "200"
+      # Tous les logins de k6 viennent d'une seule IP, par `web` : 500 comptes (E04) dépassent 200.
+      RATE_LOGIN_PER_IP_COUNT: "1000"
 
   k6:
     image: grafana/k6:2.4.0
