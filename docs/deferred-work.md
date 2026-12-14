@@ -19,3 +19,6 @@
 - source_plan: `docs/initiative-messagerie/tickets/epic-serveurs-et-salons/tickets/story-frontend-serveurs-salons-et-invitations-plan.md`
   summary: Add a DOM test harness to `web/` so component behavior (app-root invite flow, channel mode of `dm-view`, rail) gets automated tests.
   evidence: `web/` runs `node --test` on pure functions only; E04-REQ-11 and E04-REQ-24 of story 4.7, like the screens of earlier frontend stories, rest on manual checks. A harness means a new npm package, so a veille and an ADR first.
+- source_plan: `docs/initiative-messagerie/tickets/epic-serveurs-et-salons/tickets/story-backend-membres-presence-et-proprietaire-plan.md`
+  summary: Ajouter `422: validation_failed` (corps illisible) à la ligne `PUT /servers/{space_id}/owner` de `contract.yaml` (E04).
+  evidence: `transfer_owner` passe par `parse_body`, qui rend `422` ; le contrat ne liste que `200`, `403` et `404` pour cette route, alors que d'autres routes listent leur `422`.

@@ -26,7 +26,8 @@ use crate::{
     presence::{self, Status},
     profiles,
     spaces::{
-        lock_space, member_ids, parse_space_id, push_space_updated, require_admin, space_json,
+        lock_space, member_ids, parse_space_id, push_space_updated, require_admin, require_manager,
+        space_json,
     },
     state::AppState,
     ts,
@@ -428,6 +429,14 @@ async fn exclude(
     let space_id = parse_space_id(&raw)?;
     let mut tx = state.pool.begin().await.map_err(internal)?;
     lock_space(&mut tx, space_id, me).await?;
+    let server: bool = sqlx::query_scalar("SELECT kind = 'server' FROM spaces WHERE id = $1")
+        .bind(space_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(internal)?;
+    if server {
+        return Err(Problem::new(ProblemCode::PermissionDenied));
+    }
     let target: Result<Uuid, _> = target_raw.parse();
     if target == Ok(me) {
         return Err(Problem::new(ProblemCode::CannotTargetSelf));
@@ -483,7 +492,7 @@ async fn set_nickname(
     lock_space(&mut tx, space_id, me).await?;
     let target: Result<Uuid, _> = target_raw.parse();
     if target != Ok(me) {
-        require_admin(&mut tx, space_id, me).await?;
+        require_manager(&mut tx, space_id, me).await?;
     }
     let target = target.map_err(|_| not_found())?;
     if !is_member(&mut tx, space_id, target).await? {
