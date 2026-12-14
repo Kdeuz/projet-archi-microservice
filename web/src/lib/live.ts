@@ -61,7 +61,7 @@ export function startLive(): () => void {
     sock.onclose = (e) => {
       if (stopped || ws !== sock) return;
       if (closeAction(e.code) === 'login') {
-        navigate('/login');
+        navigate('/login?expired=1');
         return;
       }
       timer = setTimeout(reconnect, backoff(attempt++));
@@ -93,6 +93,7 @@ export function startLive(): () => void {
   };
   window.addEventListener('pointerdown', activity);
   window.addEventListener('keydown', activity);
+  window.addEventListener('pointermove', activity, { passive: true });
 
   connect();
 
@@ -102,6 +103,7 @@ export function startLive(): () => void {
     clearTimeout(timer);
     window.removeEventListener('pointerdown', activity);
     window.removeEventListener('keydown', activity);
+    window.removeEventListener('pointermove', activity);
     const s = ws;
     ws = null;
     if (s) s.close();

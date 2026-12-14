@@ -6,15 +6,12 @@ import {
   type Block, type Friend, type FriendRequest,
 } from '../lib/api.ts';
 import { NETWORK_TEXT, actionErrorText, frameEffect, sentText, normalizeUsername, presenceLabel, requestErrorText } from '../lib/friends.ts';
+import { presenceColor } from '../lib/presence.ts';
 import { onFrame } from '../lib/live.ts';
 import { usernameError } from '../lib/validation.ts';
 import { sharedStyles } from '../styles/shared.ts';
 import type { TextField } from './text-field.ts';
 import './text-field.ts';
-
-const DOT: Record<string, string> = {
-  online: 'var(--success)', away: 'var(--warn)', dnd: 'var(--danger)', offline: 'var(--muted)',
-};
 
 /** Amis, demandes et blocages, avec présence en direct. */
 @customElement('friends-panel')
@@ -198,7 +195,7 @@ export class FriendsPanel extends LitElement {
         ? html`<p class="empty">Tu n'as pas encore d'ami.</p>`
         : html`<ul>${this.friendList.map((f) => html`<li>
             <span class="who">${this.name(f.username)}</span>
-            <span class="pres"><span class="dot" aria-hidden="true" style="background:${DOT[f.presence ?? ''] ?? 'transparent'};${f.presence ? '' : 'border:1px solid var(--muted)'}"></span>${presenceLabel(f.presence)}</span>
+            <span class="pres"><span class="dot" aria-hidden="true" style="background:${presenceColor(f.presence)};${f.presence ? '' : 'border:1px solid var(--muted)'}"></span>${presenceLabel(f.presence)}</span>
             ${this.btn(`m${f.user_id}`, 'Message', () => this.openMessage(f))}
             ${this.btn(`f${f.user_id}`, 'Retirer', () => removeFriend(f.user_id), `Retirer ${this.name(f.username)} de tes amis ?`)}
             ${this.btn(`k${f.user_id}`, 'Bloquer', () => block(f.user_id), `Bloquer ${this.name(f.username)} ?`)}

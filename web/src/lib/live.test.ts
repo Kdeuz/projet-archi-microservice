@@ -34,14 +34,20 @@ class FakeWS {
   close() {}
 }
 
+let listeners: Record<string, (() => void)[]> = {};
+
 async function withFakes(fn: () => Promise<void>) {
   const g = globalThis as Record<string, unknown>;
   const saved = { WebSocket: g.WebSocket, location: g.location, window: g.window };
   FakeWS.all = [];
+  listeners = {};
   g.WebSocket = FakeWS;
   g.location = { protocol: 'http:', host: 'localhost:8080' };
-  g.window = { addEventListener() {}, removeEventListener() {} };
-  mock.timers.enable({ apis: ['setTimeout'] });
+  g.window = {
+    addEventListener(t: string, l: () => void) { (listeners[t] ??= []).push(l); },
+    removeEventListener(t: string, l: () => void) { listeners[t] = (listeners[t] ?? []).filter((x) => x !== l); },
+  };
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
   try {
     await fn();
   } finally {
@@ -100,4 +106,55 @@ test('sendFrame : écrit sur une socket ouverte, se tait sinon', () =>
     assert.equal(FakeWS.all[0].sent.length, 1);
     stop();
     sendFrame('typing', { conversation_id: 'c' });
+  }));
+
+test('pointermove : activity au plus une fois par 60 s', () =>
+  withFakes(async () => {
+    const stop = startLive();
+    const move = () => (listeners.pointermove ?? []).forEach((l) => l());
+    const n = () => FakeWS.all[0].sent.filter((x) => x.includes('"activity"')).length;
+    move();
+    assert.equal(n(), 1);
+    mock.timers.tick(30_000);
+    move();
+    assert.equal(n(), 1);
+    mock.timers.tick(30_000);
+    move();
+    assert.equal(n(), 2);
+    stop();
+    assert.equal((listeners.pointermove ?? []).length, 0);
+  }));
+
+test('pointermove : socket fermée, aucune trame activity', () =>
+  withFakes(async () => {
+    const stop = startLive();
+    FakeWS.all[0].readyState = 3;
+    mock.timers.tick(60_000);
+    (listeners.pointermove ?? []).forEach((l) => l());
+    assert.equal(FakeWS.all[0].sent.length, 0);
+    stop();
+  }));
+
+test('fermeture 4003 : navigation vers /login?expired=1, aucun nouvel essai', () =>
+  withFakes(async () => {
+    const g = globalThis as Record<string, unknown>;
+    const saved = { history: g.history, dispatchEvent: g.dispatchEvent, PopStateEvent: g.PopStateEvent };
+    const pushed: string[] = [];
+    g.history = { pushState: (_s: unknown, _t: string, path: string) => pushed.push(path) };
+    g.dispatchEvent = () => true;
+    g.PopStateEvent = class {};
+    try {
+      const stop = startLive();
+      FakeWS.all[0].onclose?.({ code: 4003 });
+      assert.deepEqual(pushed, ['/login?expired=1']);
+      mock.timers.tick(30000);
+      await flush();
+      assert.equal(FakeWS.all.length, 1);
+      stop();
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete g[k];
+        else g[k] = v;
+      }
+    }
   }));
