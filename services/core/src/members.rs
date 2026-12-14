@@ -298,8 +298,10 @@ struct LeaveQuery {
 
 /// Retire `user` de l'espace (règle de départ unique : `leave` et la suppression de compte).
 /// Dernier membre : images libérées, groupe supprimé. Sinon `member.left` aux restants, puis
-/// `space.updated` si l'admin change (`successor` ou le plus ancien). Rend `true` si `user` était
-/// admin. L'espace est déjà verrouillé par l'appelant.
+/// `space.updated` si l'admin change (`successor` ou le plus ancien) ou si le propriétaire d'un
+/// serveur part (le plus ancien lui succède, sans audit : seule la suppression de compte l'atteint,
+/// `leave` refuse le propriétaire). Rend `true` si `user` était admin. L'espace est déjà verrouillé
+/// par l'appelant.
 pub(crate) async fn remove_member(
     tx: &mut PgConnection,
     space_id: Uuid,
@@ -309,6 +311,14 @@ pub(crate) async fn remove_member(
 ) -> Result<bool, Problem> {
     let was_admin: bool =
         sqlx::query_scalar("SELECT admin_id = $2 FROM groups WHERE space_id = $1")
+            .bind(space_id)
+            .bind(user)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(internal)?
+            .unwrap_or(false);
+    let was_owner: bool =
+        sqlx::query_scalar("SELECT owner_id = $2 FROM servers WHERE space_id = $1")
             .bind(space_id)
             .bind(user)
             .fetch_optional(&mut *tx)
@@ -334,15 +344,25 @@ pub(crate) async fn remove_member(
             .await
             .map_err(internal)?;
     } else {
-        let space = if was_admin {
-            // `member_ids` est trié par `(joined_at, user_id)` : le premier est le plus ancien.
-            let admin = successor.unwrap_or(remaining[0]);
-            sqlx::query("UPDATE groups SET admin_id = $2 WHERE space_id = $1")
+        if was_owner {
+            sqlx::query("UPDATE servers SET owner_id = $2 WHERE space_id = $1")
                 .bind(space_id)
-                .bind(admin)
+                .bind(remaining[0])
                 .execute(&mut *tx)
                 .await
                 .map_err(internal)?;
+        }
+        let space = if was_admin || was_owner {
+            if was_admin {
+                // `member_ids` est trié par `(joined_at, user_id)` : le premier est le plus ancien.
+                let admin = successor.unwrap_or(remaining[0]);
+                sqlx::query("UPDATE groups SET admin_id = $2 WHERE space_id = $1")
+                    .bind(space_id)
+                    .bind(admin)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(internal)?;
+            }
             Some(
                 space_json(&mut *tx, &[space_id])
                     .await?

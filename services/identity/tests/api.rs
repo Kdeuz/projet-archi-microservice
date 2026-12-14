@@ -1963,11 +1963,12 @@ fn core_part(export_id: Uuid, part: &str) -> Value {
     })
 }
 
-const CORE_PARTS: [&str; 4] = [
+const CORE_PARTS: [&str; 5] = [
     "core.friendships",
     "core.blocks",
     "core.messages",
     "core.memberships",
+    "core.invites",
 ];
 
 impl Api {
@@ -2096,8 +2097,8 @@ async fn completeness_writes_parts_ready_once_even_for_simultaneous_parts(pool: 
     let ready = api.outbox("identity.export.parts_ready").await;
     assert_eq!(ready.len(), 1);
     assert_eq!(ready[0]["user_id"].as_str().unwrap().len(), 36);
-    assert_eq!(ready[0]["parts"].as_array().unwrap().len(), 7);
-    assert_eq!(api.count("SELECT count(*) FROM export_parts").await, 7);
+    assert_eq!(ready[0]["parts"].as_array().unwrap().len(), 8);
+    assert_eq!(api.count("SELECT count(*) FROM export_parts").await, 8);
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -2110,6 +2111,20 @@ async fn export_is_assembling_only_after_the_third_core_part(pool: PgPool) {
     assert_eq!(api.status(id).await, "requested");
     assert!(api.outbox("identity.export.parts_ready").await.is_empty());
     api.feed_core_parts(id, &CORE_PARTS[2..]).await;
+    assert_eq!(api.status(id).await, "assembling");
+    assert_eq!(api.outbox("identity.export.parts_ready").await.len(), 1);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn export_stays_open_without_core_invites_and_closes_with_it(pool: PgPool) {
+    let api = Api::new(pool).await;
+    let (cookie, _) = api.active_session("a@b.fr", "alice").await;
+    let (id, _) = api.export_for(&cookie).await;
+    api.feed("media.export.part_ready", media_part(id)).await;
+    api.feed_core_parts(id, &CORE_PARTS[..4]).await;
+    assert_eq!(api.status(id).await, "requested");
+    assert!(api.outbox("identity.export.parts_ready").await.is_empty());
+    api.feed_core_parts(id, &CORE_PARTS[4..]).await;
     assert_eq!(api.status(id).await, "assembling");
     assert_eq!(api.outbox("identity.export.parts_ready").await.len(), 1);
 }
