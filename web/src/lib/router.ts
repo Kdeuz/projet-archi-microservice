@@ -9,6 +9,7 @@ export type RouteName =
   | 'confirm-email'
   | 'settings'
   | 'home'
+  | 'invite'
   | 'not-found';
 
 const patterns: [RouteName, URLPattern][] = [
@@ -22,6 +23,7 @@ const patterns: [RouteName, URLPattern][] = [
   ['settings', new URLPattern({ pathname: '/settings' })],
   ['settings', new URLPattern({ pathname: '/settings/exports' })],
   ['home', new URLPattern({ pathname: '/' })],
+  ['invite', new URLPattern({ pathname: '/invite/:code' })],
 ];
 
 export function match(url: string): RouteName {

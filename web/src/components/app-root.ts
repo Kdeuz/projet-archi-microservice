@@ -1,6 +1,7 @@
 import { LitElement, css, html } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import { me, setSessionLostHandler } from '../lib/api.ts';
+import { inviteCode, savePendingInvite, takePendingInvite } from '../lib/server.ts';
 import { match, navigate, type RouteName } from '../lib/router.ts';
 import './register-page.ts';
 import './verify-page.ts';
@@ -10,6 +11,7 @@ import './forgot-password-page.ts';
 import './password-page.ts';
 import './confirm-email-page.ts';
 import './settings-page.ts';
+import './invite-page.ts';
 
 @customElement('app-root')
 export class AppRoot extends LitElement {
@@ -23,6 +25,8 @@ export class AppRoot extends LitElement {
   @state() private userId = '';
   @state() private email = '';
   @state() private avatarFileId: string | null = null;
+  @state() private inviteCodeValue = '';
+  @state() private openServerId: string | undefined;
   private seq = 0;
   private probing = false;
 
@@ -48,7 +52,7 @@ export class AppRoot extends LitElement {
       history.replaceState(null, '', '/login');
       route = 'login';
     }
-    if (route === 'home' || route === 'settings') {
+    if (route === 'home' || route === 'settings' || route === 'invite') {
       this.probing = true;
       try {
         const user = await me();
@@ -59,11 +63,25 @@ export class AppRoot extends LitElement {
         this.avatarFileId = user.avatar_file_id;
       } catch {
         if (seq !== this.seq) return;
+        // Un lien d'invitation sans session : le code attend la connexion.
+        if (route === 'invite') {
+          const code = inviteCode(location.pathname);
+          if (code) savePendingInvite(localStorage, code);
+        }
         history.replaceState(null, '', '/login');
         route = 'login';
       } finally {
         this.probing = false;
       }
+      if (route === 'home') {
+        const code = takePendingInvite(localStorage);
+        if (code) {
+          history.replaceState(null, '', `/invite/${code}`);
+          route = 'invite';
+        }
+      }
+      if (route === 'invite') this.inviteCodeValue = location.pathname.slice('/invite/'.length);
+      this.openServerId = typeof history.state?.server === 'string' ? history.state.server : undefined;
     }
     this.toggleAttribute('home', route === 'home');
     this.route = route;
@@ -86,8 +104,10 @@ export class AppRoot extends LitElement {
         return html`<confirm-email-page></confirm-email-page>`;
       case 'settings':
         return html`<settings-page .email=${this.email} .username=${this.username} .avatarFileId=${this.avatarFileId}></settings-page>`;
+      case 'invite':
+        return html`<invite-page .code=${this.inviteCodeValue}></invite-page>`;
       case 'home':
-        return html`<home-page .username=${this.username} .userId=${this.userId} .avatarFileId=${this.avatarFileId}></home-page>`;
+        return html`<home-page .username=${this.username} .userId=${this.userId} .avatarFileId=${this.avatarFileId} .openServerId=${this.openServerId}></home-page>`;
       default:
         return html`<login-page></login-page>`;
     }

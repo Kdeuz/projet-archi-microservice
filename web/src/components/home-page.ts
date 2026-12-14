@@ -1,7 +1,10 @@
-import { LitElement, css, html } from 'lit';
+import { LitElement, css, html, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { live } from 'lit/directives/live.js';
-import { ApiError, NetworkError, conversations, logout, setPresence, spaceMembers, spaces, type Conversation, type Member, type Presence, type Space } from '../lib/api.ts';
+import {
+  ApiError, NetworkError, conversations, logout, serverChannels, setPresence, spaceImageUrl, spaceMembers, spaces,
+  type ChannelRead, type Conversation, type Member, type Presence, type ServerLayout, type Space,
+} from '../lib/api.ts';
 import { sharedStyles } from '../styles/shared.ts';
 import { navigate } from '../lib/router.ts';
 import { onFrame, startLive } from '../lib/live.ts';
@@ -10,10 +13,15 @@ import { applyPresence, groupTitle, homeFrameEffect } from '../lib/group.ts';
 import { PRESENCES, presenceColor, presenceErrorText, selfPresence } from '../lib/presence.ts';
 import { presenceLabel } from '../lib/friends.ts';
 import { startProbe } from '../lib/probe.ts';
+import { applyChannelFrame, channelGroups, frameSpaceId, initial } from '../lib/server.ts';
 import './friends-panel.ts';
 import './dm-view.ts';
 import './group-form.ts';
+import './server-form.ts';
+import './invite-form.ts';
 import './user-avatar.ts';
+
+const NO_MARKERS: never[] = [];
 
 /** Accueil connecté : trois colonnes, une seule sous 700 px. */
 @customElement('home-page')
@@ -23,8 +31,14 @@ export class HomePage extends LitElement {
     css`
       .home { display: grid; grid-template-columns: 72px 240px 1fr; min-height: 100vh; }
       .rail { background: #111214; padding: var(--s3); display: flex; flex-direction: column; gap: var(--s2); align-items: center; }
-      .rail i { width: 48px; height: 48px; border-radius: 16px; background: var(--surface); display: block; }
-      .rail i:first-child { background: var(--accent); }
+      .rail button { width: 48px; height: 48px; border-radius: 16px; border: 0; padding: 0; background: var(--surface); color: var(--text); font: inherit; font-size: 20px; font-weight: 700; cursor: pointer; display: grid; place-items: center; overflow: hidden; flex: none; }
+      .rail button.home-btn { background: var(--accent); color: #fff; }
+      .rail button[aria-current='true'] { box-shadow: 0 0 0 2px var(--accent); }
+      .rail button img { width: 100%; height: 100%; object-fit: cover; display: block; }
+      .chan { background: none; border: 0; color: var(--muted); text-align: left; cursor: pointer; font: inherit; padding: var(--s2); border-radius: var(--r-md); }
+      .chan:hover, .chan[aria-current='true'] { background: var(--surface); }
+      .chan.unread { color: var(--text); font-weight: 700; }
+      .cat { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: var(--s3); }
       .side { background: #202225; padding: var(--s4); display: flex; flex-direction: column; }
       .side img { height: 28px; width: auto; align-self: flex-start; margin-bottom: var(--s4); }
       .me { margin-top: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; background: #18191c; border-radius: var(--r-md); padding: var(--s2); }
@@ -54,8 +68,16 @@ export class HomePage extends LitElement {
   @state() private dms: Conversation[] = [];
   @state() private convs: Conversation[] = [];
   @state() private groups: { space: Space; members: Member[] }[] = [];
+  @property({ attribute: false }) openServerId: string | undefined;
+  @state() private servers: Space[] = [];
+  @state() private selected: Space | null = null;
+  @state() private server: { layout: ServerLayout; reads: ChannelRead[]; members: Member[] } | null = null;
+  @state() private serverError = '';
+  @state() private serverLoading = false;
   @state() private creating = false;
-  @state() private open: { conversationId: string; peerName: string; spaceId?: string } | null = null;
+  @state() private creatingServer = false;
+  @state() private inviting = false;
+  @state() private open: { conversationId: string; peerName: string; spaceId?: string; channel?: boolean } | null = null;
   @state() private leaving = false;
   @state() private error = '';
   @state() private self: { chosen: Presence; effective: Presence } | null = null;
@@ -66,6 +88,7 @@ export class HomePage extends LitElement {
   private offFrames?: () => void;
   private loadSeq = 0;
   private groupSeq = 0;
+  private serverSeq = 0;
 
   private start() {
     this.stopLive = startLive();
@@ -88,12 +111,33 @@ export class HomePage extends LitElement {
         this.groups = applyPresence(this.groups, f.data.user_id as string, (f.data.status as Presence | null) ?? null);
         return;
       }
+      const sel = this.selected;
+      if (sel) {
+        if (f.type === 'space.removed' && f.data.space_id === sel.space_id) {
+          this.serverSeq++;
+          this.selected = null;
+          this.server = null;
+          this.serverError = '';
+          this.inviting = false;
+          this.open = null;
+        } else if ((f.type === 'space.updated' || f.type === 'member.updated') && frameSpaceId(f.data) === sel.space_id && this.server) {
+          void this.loadServer(sel, false);
+        } else if ((f.type === 'message.created' || f.type === 'read_marker.updated') && this.server) {
+          const reads = applyChannelFrame(this.server.reads, f);
+          if (reads !== this.server.reads) this.server = { ...this.server, reads };
+        }
+      }
       const fx = homeFrameEffect(f.type, f.data, this.open?.spaceId);
       if (fx.close) this.open = null;
       if (fx.reload === 'all') void this.loadAll();
-      else if (fx.reload === 'convs') void this.loadDms();
+      else if (fx.reload === 'convs' && !this.server?.reads.some((r) => r.conversation_id === f.data.conversation_id)) void this.loadDms();
     });
-    void this.loadAll();
+    void this.loadAll().then(() => {
+      const id = this.openServerId;
+      const space = id ? this.servers.find((x) => x.space_id === id) : undefined;
+      if (space) void this.loadServer(space, true);
+      if (id) history.replaceState(null, '', location.href);
+    });
   }
 
   disconnectedCallback() {
@@ -126,15 +170,22 @@ export class HomePage extends LitElement {
     const n = ++this.groupSeq;
     try {
       const r = await spaces();
+      const all = r.spaces;
       const list = await Promise.all(
-        r.spaces
+        all
           .filter((sp) => sp.kind === 'group')
           .map(async (space) => ({
             space,
             members: await spaceMembers(space.space_id).then((m) => m.members).catch(() => [] as Member[]),
           })),
       );
-      if (n === this.groupSeq) this.groups = list;
+      if (n === this.groupSeq) {
+        this.groups = list;
+        this.servers = all.filter((sp) => sp.kind === 'server');
+        const cur = this.selected;
+        const fresh = cur ? this.servers.find((x) => x.space_id === cur.space_id) : undefined;
+        if (fresh) this.selected = fresh;
+      }
     } catch {
       // la liste garde son dernier état
     }
@@ -143,7 +194,56 @@ export class HomePage extends LitElement {
   private async openGroup(space: Space) {
     await this.loadAll();
     this.creating = false;
-    this.open = { conversationId: space.conversation_id, peerName: '', spaceId: space.space_id };
+    this.open = { conversationId: space.conversation_id!, peerName: '', spaceId: space.space_id };
+  }
+
+  /** Charge salons et membres ; `first` : le serveur s'ouvre et son premier salon aussi. */
+  private async loadServer(space: Space, first: boolean) {
+    const n = ++this.serverSeq;
+    if (first) {
+      this.selected = space;
+      this.server = null;
+      this.open = null;
+      this.creating = this.creatingServer = this.inviting = false;
+    }
+    this.serverError = '';
+    this.serverLoading = first;
+    try {
+      const [c, m] = await Promise.all([serverChannels(space.space_id), spaceMembers(space.space_id)]);
+      if (n !== this.serverSeq) return;
+      this.server = { layout: c.layout, reads: c.channels, members: m.members };
+      if (first) this.openFirst();
+    } catch (e) {
+      if (n !== this.serverSeq) return;
+      if (first && !(e instanceof ApiError && e.status === 401)) this.serverError = 'Impossible de charger les salons.';
+    } finally {
+      if (n === this.serverSeq) this.serverLoading = false;
+    }
+  }
+
+  private openFirst() {
+    const first = this.server ? channelGroups(this.server.layout)[0]?.channels[0] : undefined;
+    if (first) this.openChannel(first.conversation_id, first.name);
+  }
+
+  private openChannel(conversationId: string, name: string) {
+    this.creating = this.creatingServer = this.inviting = false;
+    this.open = { conversationId, peerName: '# ' + name, spaceId: this.selected?.space_id, channel: true };
+  }
+
+  /** Retour à l'accueil : plus de serveur ouvert. */
+  private goHome() {
+    this.serverSeq++;
+    this.selected = null;
+    this.server = null;
+    this.serverError = '';
+    this.creating = this.creatingServer = this.inviting = false;
+    this.open = null;
+  }
+
+  private async serverCreated(space: Space) {
+    await this.loadAll();
+    await this.loadServer(space, true);
   }
 
   private groupInfo() {
@@ -169,8 +269,52 @@ export class HomePage extends LitElement {
     }
   }
 
+  private renderHomeSide() {
+    return html`
+        <strong>Messages</strong>
+        ${this.dms.length === 0
+          ? html`<p class="hint">Aucune conversation.</p>`
+          : this.dms.map((c) => html`<button class="dm" @click=${() => { this.creating = this.creatingServer = false; this.open = { conversationId: c.conversation_id, peerName: c.peer?.username ?? DELETED_USER }; }}>
+              <span style="display:flex;align-items:center;gap:var(--s2)"><user-avatar .fileId=${c.peer?.avatar_file_id ?? null} .size=${28}></user-avatar>${c.peer?.username ?? DELETED_USER}</span><small>${previewText(c.last_message)}</small></button>`)}
+        <strong style="margin-top:var(--s4)">Groupes</strong>
+        ${this.groups.length === 0
+          ? html`<p class="hint">Aucun groupe.</p>`
+          : this.groups.map((g) => html`<button class="dm" @click=${() => { this.creating = this.creatingServer = false; this.open = { conversationId: g.space.conversation_id!, peerName: '', spaceId: g.space.space_id }; }}>
+              <span>${groupTitle(g.space, g.members, this.userId)}</span><small>${previewText(this.convs.find((c) => c.conversation_id === g.space.conversation_id)?.last_message ?? null)}</small></button>`)}
+        <button class="link" style="align-self:flex-start;margin-top:var(--s2)" @click=${() => { this.open = null; this.creatingServer = false; this.creating = true; }}>Nouveau groupe</button>
+    `;
+  }
+
+  private renderServerSide() {
+    const sv = this.selected!;
+    const data = this.server;
+    return html`
+      <strong style="overflow-wrap:anywhere">${sv.name}</strong>
+      <button class="link" style="align-self:flex-start;margin:var(--s2) 0" @click=${() => { this.open = null; this.creating = this.creatingServer = false; this.inviting = true; }}>Inviter</button>
+      ${this.serverLoading ? html`<p class="hint" role="status"><span class="spin"></span> Chargement…</p>` : nothing}
+      ${this.serverError
+        ? html`<div class="alert err" role="alert">${this.serverError}
+            <button class="link" @click=${() => void this.loadServer(sv, true)}>Réessayer</button></div>`
+        : nothing}
+      ${data && data.layout.channels.length === 0 ? html`<p class="hint">Aucun salon.</p>` : nothing}
+      ${data ? channelGroups(data.layout).map((g) => html`
+        ${g.category ? html`<div class="cat">${g.category.name}</div>` : nothing}
+        ${g.channels.map((c) => {
+          const r = data.reads.find((x) => x.conversation_id === c.conversation_id);
+          const unread = !!r && r.seq > r.last_read_seq;
+          return html`<button class="chan ${unread ? 'unread' : ''}" aria-current=${this.open?.conversationId === c.conversation_id ? 'true' : nothing}
+            @click=${() => this.openChannel(c.conversation_id, c.name)}># ${c.name}</button>`;
+        })}`) : nothing}
+    `;
+  }
+
   private renderOpen() {
     const o = this.open!;
+    if (o.channel && this.selected && this.server) {
+      return html`<dm-view channel .conversationId=${o.conversationId} .peerName=${o.peerName} .myId=${this.userId}
+        .group=${{ space: this.selected, members: this.server.members }} .markers=${NO_MARKERS}
+        @close-dm=${() => { this.open = null; }}></dm-view>`;
+    }
     const group = this.groupInfo();
     const title = group ? groupTitle(group.space, group.members, this.userId) : o.peerName;
     return html`<dm-view .conversationId=${o.conversationId} .peerName=${title} .myId=${this.userId} .group=${group} .markers=${this.convs.find((c) => c.conversation_id === o.conversationId)?.read_markers ?? []}
@@ -203,20 +347,15 @@ export class HomePage extends LitElement {
 
   render() {
     return html`<div class="home">
-      <nav class="rail" aria-label="Serveurs"><i></i><i></i></nav>
+      <nav class="rail" aria-label="Serveurs">
+        <button class="home-btn" aria-label="Messages privés" aria-current=${this.selected ? nothing : 'true'} @click=${() => this.goHome()}>✉</button>
+        ${this.servers.map((sv) => html`<button aria-label=${sv.name ?? ''} title=${sv.name ?? ''} aria-current=${this.selected?.space_id === sv.space_id ? 'true' : nothing}
+          @click=${() => void this.loadServer(sv, true)}>${sv.icon_file_id ? html`<img src=${spaceImageUrl(sv.icon_file_id)} alt="" />` : initial(sv.name)}</button>`)}
+        <button aria-label="Créer un serveur" @click=${() => { this.open = null; this.creating = this.inviting = false; this.creatingServer = true; }}>+</button>
+      </nav>
       <aside class="side">
         <img src="/brand/racconnect-sur-fond-sombre.png" alt="Racconnect" height="28" />
-        <strong>Messages</strong>
-        ${this.dms.length === 0
-          ? html`<p class="hint">Aucune conversation.</p>`
-          : this.dms.map((c) => html`<button class="dm" @click=${() => { this.creating = false; this.open = { conversationId: c.conversation_id, peerName: c.peer?.username ?? DELETED_USER }; }}>
-              <span style="display:flex;align-items:center;gap:var(--s2)"><user-avatar .fileId=${c.peer?.avatar_file_id ?? null} .size=${28}></user-avatar>${c.peer?.username ?? DELETED_USER}</span><small>${previewText(c.last_message)}</small></button>`)}
-        <strong style="margin-top:var(--s4)">Groupes</strong>
-        ${this.groups.length === 0
-          ? html`<p class="hint">Aucun groupe.</p>`
-          : this.groups.map((g) => html`<button class="dm" @click=${() => { this.creating = false; this.open = { conversationId: g.space.conversation_id, peerName: '', spaceId: g.space.space_id }; }}>
-              <span>${groupTitle(g.space, g.members, this.userId)}</span><small>${previewText(this.convs.find((c) => c.conversation_id === g.space.conversation_id)?.last_message ?? null)}</small></button>`)}
-        <button class="link" style="align-self:flex-start;margin-top:var(--s2)" @click=${() => { this.open = null; this.creating = true; }}>Nouveau groupe</button>
+        ${this.selected ? this.renderServerSide() : this.renderHomeSide()}
         <div class="me">
           <div class="av" aria-hidden="true"><user-avatar .fileId=${this.avatarFileId} .size=${36}></user-avatar><span class="sdot" style="background:${presenceColor(this.self?.effective ?? null)}"></span></div>
           <div class="who"><div class="name">${this.username}</div><div class="eff" role="status">${this.self ? presenceLabel(this.self.effective) : ''}</div></div>
@@ -235,7 +374,12 @@ export class HomePage extends LitElement {
         ${this.error ? html`<div class="alert err" role="alert" style="margin:8px 0 0">${this.error}</div>` : ''}
       </aside>
       <section class="feed">
-        ${this.creating
+        ${this.creatingServer
+          ? html`<server-form @open-server=${(e: CustomEvent<Space>) => void this.serverCreated(e.detail)}
+              @close-dm=${() => { this.creatingServer = false; }}></server-form>`
+          : this.inviting && this.selected
+          ? html`<invite-form .spaceId=${this.selected.space_id} @close-dm=${() => { this.inviting = false; this.openFirst(); }}></invite-form>`
+          : this.creating
           ? html`<group-form @open-group=${(e: CustomEvent<Space>) => void this.openGroup(e.detail)}
               @close-dm=${() => { this.creating = false; }}></group-form>`
           : this.open
