@@ -18,12 +18,14 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use crate::{
+    audit,
     conversations::{internal, not_found},
     delivery::Deliveries,
     messages::parse_body,
     profiles,
     spaces::{
-        check_name, lock_space, member_ids, parse_space_id, require_owner, space_json, validation,
+        check_name, lock_space, member_ids, parse_space_id, push_space_updated, require_owner,
+        space_json, validation,
     },
     state::AppState,
 };
@@ -49,6 +51,10 @@ pub fn routes() -> Router<AppState> {
             patch(rename_category).delete(remove_category),
         )
         .route("/servers/{space_id}/layout", axum::routing::put(put_layout))
+        .route(
+            "/servers/{space_id}/owner",
+            axum::routing::put(transfer_owner),
+        )
 }
 
 #[derive(Deserialize)]
@@ -657,4 +663,66 @@ async fn remove_server(
     }
     deliveries.publish(&state.nats).await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct OwnerBody {
+    user_id: Uuid,
+}
+
+/// `PUT /servers/{space_id}/owner` : transfère la propriété, propriétaire seul.
+async fn transfer_owner(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(raw): Path<String>,
+    body: Bytes,
+) -> Result<Json<Value>, Problem> {
+    let me = auth.user_id;
+    let (mut tx, space_id) = owner_tx(&state, &raw, me).await?;
+    let OwnerBody { user_id: target } = parse_body(&body)?;
+    let is_member: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM members WHERE space_id = $1 AND user_id = $2)",
+    )
+    .bind(space_id)
+    .bind(target)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(internal)?;
+    if !is_member {
+        return Err(not_found());
+    }
+    if target == me {
+        // Déjà propriétaire : rien à écrire, rien à livrer.
+        let space = space_json(&mut tx, &[space_id])
+            .await?
+            .pop()
+            .ok_or_else(not_found)?;
+        return Ok(Json(space));
+    }
+    sqlx::query("UPDATE servers SET owner_id = $2 WHERE space_id = $1")
+        .bind(space_id)
+        .bind(target)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    audit::record(
+        &mut tx,
+        space_id,
+        me,
+        "owner.transferred",
+        Some(target),
+        None,
+    )
+    .await?;
+    let space = space_json(&mut tx, &[space_id])
+        .await?
+        .pop()
+        .ok_or_else(not_found)?;
+    let users = member_ids(&mut tx, space_id).await?;
+    tx.commit().await.map_err(internal)?;
+
+    let mut deliveries = Deliveries::default();
+    push_space_updated(&mut deliveries, &users, &space);
+    deliveries.publish(&state.nats).await;
+    Ok(Json(space))
 }
