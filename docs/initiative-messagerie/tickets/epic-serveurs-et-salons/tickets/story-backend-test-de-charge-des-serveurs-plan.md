@@ -3,7 +3,7 @@ title: 'Backend : test de charge des serveurs'
 type: feature
 ticket: '6'
 created: '2026-12-14'
-status: built
+status: done
 baseline_revision: '9ef379d125b162d8183263a31a995874508b9ab0'
 route: full
 route_source: pinned
