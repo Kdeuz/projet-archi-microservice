@@ -78,3 +78,4 @@ Verify: sur la pile `compose`, avec `curl` : A, propriétaire d'un serveur avec 
 ## Notes
 
 - Vérification au-delà des critères (risque élevé) : la suppression d'un compte membre de 100 serveurs se termine sans interblocage avec des envois concurrents, verrous pris par `id` croissant (AD-39).
+- Après la story 4.1, la suppression du compte du propriétaire retire sa ligne members sans succession : servers.owner_id désigne un non-membre tant que la succession (E04-REQ-57) manque.

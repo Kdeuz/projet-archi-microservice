@@ -42,6 +42,8 @@ pub enum ProblemCode {
     MessageRemoved,
     AlreadyMember,
     SpaceFull,
+    ServerLimitReached,
+    OwnerCannotLeave,
 }
 
 impl ProblemCode {
@@ -80,6 +82,8 @@ impl ProblemCode {
             Self::MemberAddRefused => "member_add_refused",
             Self::AlreadyMember => "already_member",
             Self::SpaceFull => "space_full",
+            Self::ServerLimitReached => "server_limit_reached",
+            Self::OwnerCannotLeave => "owner_cannot_leave",
         }
     }
 
@@ -99,6 +103,8 @@ impl ProblemCode {
             | Self::MessageDeleted
             | Self::AlreadyMember
             | Self::SpaceFull
+            | Self::ServerLimitReached
+            | Self::OwnerCannotLeave
             | Self::MessageRemoved => StatusCode::CONFLICT,
             Self::InvalidCredentials | Self::Unauthenticated => StatusCode::UNAUTHORIZED,
             Self::AccountUnverified
@@ -154,6 +160,8 @@ impl ProblemCode {
             Self::MemberAddRefused => "Member add refused",
             Self::AlreadyMember => "Already member",
             Self::SpaceFull => "Space full",
+            Self::ServerLimitReached => "Server limit reached",
+            Self::OwnerCannotLeave => "Owner cannot leave",
         }
     }
 }

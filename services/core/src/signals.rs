@@ -84,6 +84,8 @@ async fn set_read_marker(
     .map_err(internal)?;
     let users: Vec<Uuid> = match access.scope {
         Scope::Group { .. } => recipients(&mut tx, &access).await?,
+        // Dans un salon, la lecture reste privée : seules les connexions de `me` la reçoivent.
+        Scope::Channel { .. } => vec![access.me],
         Scope::Dm { other } => {
             let peer_sees = match access.pair() {
                 Some(pair) => friends(&mut tx, pair).await?,
@@ -149,7 +151,7 @@ async fn deliver_typing(
     };
     let mut conn = pool.acquire().await?;
     let targets: Vec<Uuid> = match access.scope {
-        Scope::Group { .. } => match recipients(&mut conn, &access).await {
+        Scope::Group { .. } | Scope::Channel { .. } => match recipients(&mut conn, &access).await {
             Ok(users) => users.into_iter().filter(|u| *u != access.me).collect(),
             Err(_) => {
                 tracing::warn!("membres illisibles, typing.started écarté");

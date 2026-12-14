@@ -90,6 +90,27 @@ pub async fn find_by_username(
     .map_err(Problem::internal)
 }
 
+/// Verrou exclusif sur la copie de `user_id` (créée vide si absente), pour compter ses serveurs
+/// sans course (AD-51). Compte supprimé : `403 dm_refused`, comme `lock_actor`.
+pub async fn lock_exclusive(tx: &mut PgConnection, user_id: Uuid) -> Result<(), Problem> {
+    sqlx::query("INSERT INTO profile_copies (user_id) VALUES ($1) ON CONFLICT DO NOTHING")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(Problem::internal)?;
+    let deleted: bool = sqlx::query_scalar(
+        "SELECT deleted_at IS NOT NULL FROM profile_copies WHERE user_id = $1 FOR UPDATE",
+    )
+    .bind(user_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(Problem::internal)?;
+    if deleted {
+        return Err(Problem::new(ProblemCode::DmRefused));
+    }
+    Ok(())
+}
+
 /// Copie avec pseudo et sans `deleted_at`.
 pub async fn is_known(tx: &mut PgConnection, user_id: Uuid) -> Result<bool, Problem> {
     sqlx::query_scalar(
