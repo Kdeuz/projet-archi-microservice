@@ -27,6 +27,9 @@ pub struct Config {
     pub server_max_members: usize,
     /// Serveurs auxquels un utilisateur appartient.
     pub server_max_per_user: usize,
+    pub server_max_channels: usize,
+    pub server_max_categories: usize,
+    pub layout_name_max_chars: usize,
     /// Longueur maximale du nom d'un espace, en valeurs scalaires Unicode.
     pub space_name_max_chars: usize,
     /// Longueur maximale d'un pseudo de groupe, en valeurs scalaires Unicode.
@@ -86,6 +89,9 @@ impl Config {
             group_max_members: number("GROUP_MAX_MEMBERS", 10)? as usize,
             server_max_members: number("SERVER_MAX_MEMBERS", 1000)? as usize,
             server_max_per_user: number("SERVER_MAX_PER_USER", 100)? as usize,
+            server_max_channels: number("SERVER_MAX_CHANNELS", 100)? as usize,
+            server_max_categories: number("SERVER_MAX_CATEGORIES", 50)? as usize,
+            layout_name_max_chars: number("LAYOUT_NAME_MAX_CHARS", 100)? as usize,
             space_name_max_chars: number("SPACE_NAME_MAX_CHARS", 100)? as usize,
             nickname_max_chars: number("NICKNAME_MAX_CHARS", 32)? as usize,
             history_page_default: number("HISTORY_PAGE_DEFAULT", 50)? as i64,
