@@ -20,6 +20,7 @@ const patterns: [RouteName, URLPattern][] = [
   ['change-password', new URLPattern({ pathname: '/change-password' })],
   ['confirm-email', new URLPattern({ pathname: '/confirm-email' })],
   ['settings', new URLPattern({ pathname: '/settings' })],
+  ['settings', new URLPattern({ pathname: '/settings/exports' })],
   ['home', new URLPattern({ pathname: '/' })],
 ];
 

@@ -11,6 +11,8 @@ import './auth-card.ts';
 import './text-field.ts';
 import './rate-limit.ts';
 import './user-avatar.ts';
+import './account-exports.ts';
+import './delete-account.ts';
 
 /** « Mon compte » : profil (pseudo, avatar), e-mail et mot de passe. */
 @customElement('settings-page')
@@ -161,6 +163,12 @@ export class SettingsPage extends LitElement {
     }
   }
 
+  protected firstUpdated() {
+    if (location.pathname === '/settings/exports') {
+      requestAnimationFrame(() => this.shadowRoot?.querySelector('account-exports')?.scrollIntoView());
+    }
+  }
+
   private go(e: Event) {
     e.preventDefault();
     navigate((e.currentTarget as HTMLAnchorElement).getAttribute('href')!);
@@ -217,6 +225,8 @@ export class SettingsPage extends LitElement {
       <button type="button" class="btn ghost" ?disabled=${this.pwBusy} @click=${this.changePassword}>
         ${this.pwBusy ? html`<span class="spin"></span>Envoi…` : 'Changer mon mot de passe'}
       </button>
+      <account-exports></account-exports>
+      <delete-account></delete-account>
       <div class="alt"><a href="/" @click=${this.go}>Retour</a></div>
     </auth-card>`;
   }

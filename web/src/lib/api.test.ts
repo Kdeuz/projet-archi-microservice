@@ -18,6 +18,7 @@ import {
   setPassword,
   setPresence,
   setSessionLostHandler,
+  requestExport, listExports, downloadExport, deleteAccount,
 } from './api.ts';
 
 const problem = (status: number, code: string, headers: Record<string, string> = {}, extra = {}) =>
@@ -419,4 +420,47 @@ test('setPresence : PUT /api/identity/me/presence {status}', async () => {
   });
   await setPresence('dnd');
   assert.deepEqual(got, { url: '/api/identity/me/presence', method: 'PUT', body: '{"status":"dnd"}' });
+});
+
+test('POST /me/exports : corps du 202 lu', async () => {
+  setFetch(async (url, init) => {
+    assert.equal(String(url), '/api/identity/me/exports');
+    assert.equal(init?.method, 'POST');
+    return new Response(JSON.stringify({ export_id: 'e1', deadline_at: '2026-12-17T17:05:00Z' }), { status: 202 });
+  });
+  assert.deepEqual(await requestExport(), { export_id: 'e1', deadline_at: '2026-12-17T17:05:00Z' });
+});
+
+test('GET /me/exports', async () => {
+  setFetch(async () => json({ exports: [{ export_id: 'e1', status: 'ready', requested_at: 'a', deadline_at: 'b' }] }));
+  assert.equal((await listExports()).exports[0].status, 'ready');
+});
+
+test('downloadExport rend le Blob, lève sur 410 et 409', async () => {
+  setFetch(async (url) => {
+    assert.equal(String(url), '/api/identity/me/exports/e1/download');
+    return new Response('zip', { status: 200 });
+  });
+  assert.equal(await (await downloadExport('e1')).text(), 'zip');
+  setFetch(async () => problem(410, 'export_unavailable'));
+  await assert.rejects(downloadExport('e1'), (e: ApiError) => e.status === 410 && e.code === 'export_unavailable');
+  setFetch(async () => problem(409, 'export_not_ready'));
+  await assert.rejects(downloadExport('e1'), (e: ApiError) => e.code === 'export_not_ready');
+});
+
+test('deleteAccount : méthode, corps, 403 sans renouvellement', async () => {
+  const calls: string[] = [];
+  setFetch(async (url, init) => {
+    calls.push(String(url));
+    assert.equal(init?.method, 'DELETE');
+    assert.equal(init?.body, '{"password":"pw"}');
+    return new Response(null, { status: 204 });
+  });
+  await deleteAccount('pw');
+  setFetch(async (url) => {
+    calls.push(String(url));
+    return problem(403, 'password_incorrect');
+  });
+  await assert.rejects(deleteAccount('pw'), (e: ApiError) => e.code === 'password_incorrect');
+  assert.ok(calls.every((c) => c === '/api/identity/me'));
 });
