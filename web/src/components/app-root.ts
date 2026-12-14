@@ -16,6 +16,7 @@ export class AppRoot extends LitElement {
 
   @state() private route: RouteName = 'login';
   @state() private username = '';
+  @state() private userId = '';
   private seq = 0;
   private probing = false;
 
@@ -47,6 +48,7 @@ export class AppRoot extends LitElement {
         const user = await me();
         if (seq !== this.seq) return;
         this.username = user.username;
+        this.userId = user.id;
       } catch {
         if (seq !== this.seq) return;
         history.replaceState(null, '', '/login');
@@ -67,7 +69,7 @@ export class AppRoot extends LitElement {
       case 'verify-email':
         return html`<verify-page></verify-page>`;
       case 'home':
-        return html`<home-page .username=${this.username}></home-page>`;
+        return html`<home-page .username=${this.username} .userId=${this.userId}></home-page>`;
       default:
         return html`<login-page></login-page>`;
     }

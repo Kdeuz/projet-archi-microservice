@@ -147,3 +147,34 @@ test('core : 401 renouvelle via identity puis rejoue', async () => {
   assert.deepEqual(await core.friends(), { friends: [] });
   assert.deepEqual(calls, ['/api/core/friends', '/api/identity/sessions/refresh', '/api/core/friends']);
 });
+
+test('client MP : URL, méthode, corps et en-tête', async () => {
+  const seen: { url: string; init: RequestInit }[] = [];
+  setFetch(async (url, init) => {
+    seen.push({ url: String(url), init: init as RequestInit });
+    return json({});
+  });
+  const api = await import('./api.ts');
+  await api.openDm('u1');
+  await api.conversations();
+  await api.messagesPage('c1');
+  await api.messagesPage('c1', 7);
+  await api.changes('c1', 3);
+  await api.sendMessage('c1', 'salut', 'k1');
+  await api.editMessage('c1', 'm1', 'x');
+  await api.deleteMessage('c1', 'm1');
+  await api.serverClock();
+  await api.sendLatencySamples([{ message_id: 'm', latency_ms: 5 }]);
+  const row = (i: number) => [seen[i].init.method, seen[i].url, seen[i].init.body];
+  assert.deepEqual(row(0), ['POST', '/api/core/dms', '{"user_id":"u1"}']);
+  assert.deepEqual(row(1), ['GET', '/api/core/conversations', undefined]);
+  assert.equal(seen[2].url, '/api/core/conversations/c1/messages');
+  assert.equal(seen[3].url, '/api/core/conversations/c1/messages?before_seq=7');
+  assert.equal(seen[4].url, '/api/core/conversations/c1/changes?after_seq=3');
+  assert.deepEqual(row(5), ['POST', '/api/core/conversations/c1/messages', '{"content":"salut"}']);
+  assert.equal((seen[5].init.headers as Record<string, string>)['Idempotency-Key'], 'k1');
+  assert.deepEqual(row(6), ['PATCH', '/api/core/conversations/c1/messages/m1', '{"content":"x"}']);
+  assert.deepEqual(row(7), ['DELETE', '/api/core/conversations/c1/messages/m1', undefined]);
+  assert.equal(seen[8].url, '/api/core/clock');
+  assert.deepEqual(row(9), ['POST', '/api/core/latency-samples', '{"samples":[{"message_id":"m","latency_ms":5}]}']);
+});

@@ -1,10 +1,13 @@
 import { LitElement, css, html } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
-import { ApiError, NetworkError, logout } from '../lib/api.ts';
+import { ApiError, NetworkError, conversations, logout, type Conversation } from '../lib/api.ts';
 import { sharedStyles } from '../styles/shared.ts';
 import { navigate } from '../lib/router.ts';
-import { startLive } from '../lib/live.ts';
+import { onFrame, startLive } from '../lib/live.ts';
+import { dmConversations, previewText } from '../lib/dm.ts';
+import { startProbe } from '../lib/probe.ts';
 import './friends-panel.ts';
+import './dm-view.ts';
 
 /** Accueil connecté : trois colonnes, une seule sous 700 px. */
 @customElement('home-page')
@@ -24,31 +27,65 @@ export class HomePage extends LitElement {
       .feed { display: flex; flex-direction: column; align-items: center; padding: var(--s5); color: var(--muted); overflow-y: auto; }
       .feed h2 { color: var(--text); margin: 0 0 6px; }
       .feed p, .hint { margin: 0; }
+      .dm { background: none; border: 0; color: var(--text); text-align: left; cursor: pointer; font: inherit; padding: var(--s2); border-radius: var(--r-md); display: flex; flex-direction: column; }
+      .dm:hover { background: var(--surface); }
+      .dm small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .out { font-size: 13px; }
       @media (max-width: 700px) { .home { grid-template-columns: 1fr; } .rail, .side { display: none; } }
     `,
   ];
 
   @property() username = '';
+  @property() userId = '';
+  @state() private dms: Conversation[] = [];
+  @state() private open: { conversationId: string; peerName: string } | null = null;
   @state() private leaving = false;
   @state() private error = '';
 
   private stopLive?: () => void;
+  private stopProbe?: () => void;
+  private offFrames?: () => void;
+  private loadSeq = 0;
+
+  private start() {
+    this.stopLive = startLive();
+    this.stopProbe = startProbe(this.userId);
+  }
+
+  private stop() {
+    this.stopLive?.();
+    this.stopProbe?.();
+    this.stopLive = this.stopProbe = undefined;
+  }
 
   connectedCallback() {
     super.connectedCallback();
-    this.stopLive = startLive();
+    this.start();
+    this.offFrames = onFrame((f) => {
+      if (['presence.self', 'message.created', 'message.updated'].includes(f.type)) void this.loadDms();
+    });
+    void this.loadDms();
   }
 
   disconnectedCallback() {
     super.disconnectedCallback();
-    this.stopLive?.();
-    this.stopLive = undefined;
+    this.stop();
+    this.offFrames?.();
+  }
+
+  /** Recharge entière ; la réponse d'une requête périmée est jetée. */
+  private async loadDms() {
+    const n = ++this.loadSeq;
+    try {
+      const r = await conversations();
+      if (n === this.loadSeq) this.dms = dmConversations(r.conversations);
+    } catch {
+      // la liste garde son dernier état
+    }
   }
 
   private async out() {
-    this.stopLive?.();
-    this.stopLive = undefined;
+    this.stop();
     this.leaving = true;
     this.error = '';
     try {
@@ -56,7 +93,7 @@ export class HomePage extends LitElement {
       navigate('/login');
     } catch (e) {
       this.leaving = false;
-      this.stopLive ??= startLive();
+      if (!this.stopLive) this.start();
       if (e instanceof NetworkError) this.error = 'Connexion impossible. Vérifie ton réseau et réessaie.';
       else if (e instanceof ApiError && e.code === 'unauthenticated') return; // le gestionnaire de session perdue a déjà navigué
       else this.error = 'Une erreur est survenue. Réessaie.';
@@ -69,7 +106,10 @@ export class HomePage extends LitElement {
       <aside class="side">
         <img src="/brand/racconnect-sur-fond-sombre.png" alt="Racconnect" height="28" />
         <strong>Messages</strong>
-        <p class="hint">Aucune conversation.</p>
+        ${this.dms.length === 0
+          ? html`<p class="hint">Aucune conversation.</p>`
+          : this.dms.map((c) => html`<button class="dm" @click=${() => (this.open = { conversationId: c.conversation_id, peerName: c.peer.username ?? 'Compte supprimé' })}>
+              <span>${c.peer.username ?? 'Compte supprimé'}</span><small>${previewText(c.last_message)}</small></button>`)}
         <div class="me">
           <div class="av" aria-hidden="true">${this.username.charAt(0).toUpperCase()}</div>
           <div class="name">${this.username}</div>
@@ -80,8 +120,11 @@ export class HomePage extends LitElement {
         ${this.error ? html`<div class="alert err" role="alert" style="margin:8px 0 0">${this.error}</div>` : ''}
       </aside>
       <section class="feed">
-        <h2>Bienvenue, ${this.username}</h2>
-        <friends-panel></friends-panel>
+        ${this.open
+          ? html`<dm-view .conversationId=${this.open.conversationId} .peerName=${this.open.peerName} .myId=${this.userId}
+              @close-dm=${() => { this.open = null; void this.loadDms(); }}></dm-view>`
+          : html`<h2>Bienvenue, ${this.username}</h2>
+        <friends-panel @open-dm=${(e: CustomEvent) => { this.open = e.detail; void this.loadDms(); }}></friends-panel>`}
       </section>
     </div>`;
   }
