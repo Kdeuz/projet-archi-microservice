@@ -13,7 +13,7 @@ test('backoff : 1 s, doublée, 30 s au plus', () => {
 
 import { mock } from 'node:test';
 import { setFetch, setSessionLostHandler } from './api.ts';
-import { startLive } from './live.ts';
+import { sendFrame, startLive } from './live.ts';
 
 class FakeWS {
   static OPEN = 1;
@@ -27,7 +27,10 @@ class FakeWS {
     this.url = url;
     FakeWS.all.push(this);
   }
-  send() {}
+  sent: string[] = [];
+  send(d: string) {
+    this.sent.push(d);
+  }
   close() {}
 }
 
@@ -84,4 +87,17 @@ test('me() refusé en 401 : aucune nouvelle WebSocket', () =>
     for (let i = 0; i < 5; i++) await flush();
     assert.equal(FakeWS.all.length, 1);
     stop();
+  }));
+
+test('sendFrame : écrit sur une socket ouverte, se tait sinon', () =>
+  withFakes(async () => {
+    sendFrame('typing', { conversation_id: 'x' }); // aucune socket : rien
+    const stop = startLive();
+    sendFrame('typing', { conversation_id: 'c' });
+    assert.deepEqual(FakeWS.all[0].sent, [JSON.stringify({ type: 'typing', data: { conversation_id: 'c' } })]);
+    FakeWS.all[0].readyState = 3;
+    sendFrame('typing', { conversation_id: 'c' });
+    assert.equal(FakeWS.all[0].sent.length, 1);
+    stop();
+    sendFrame('typing', { conversation_id: 'c' });
   }));

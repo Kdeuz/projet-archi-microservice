@@ -21,6 +21,7 @@ export const dmConversations = (list: Conversation[]): Conversation[] => list.fi
 
 export function previewText(m: Message | null): string {
   if (!m) return '';
+  if (m.state === 'removed') return 'Message retiré';
   return m.state === 'deleted' || m.content === null ? 'Message supprimé' : m.content;
 }
 
@@ -32,6 +33,8 @@ export function messageErrorText(e: unknown): string {
       case 'message_empty': return 'Ton message est vide.';
       case 'message_too_long': return 'Ton message dépasse 2 000 caractères.';
       case 'dm_refused': return "Vous n'êtes plus amis : tu ne peux plus écrire ici.";
+      case 'permission_denied': return "Seul l'admin du groupe peut faire ça.";
+      case 'message_removed': return 'Ce message a été retiré.';
       case 'not_author':
       case 'message_deleted': return 'Ce message ne peut plus être modifié.';
     }

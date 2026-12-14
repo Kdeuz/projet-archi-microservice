@@ -158,3 +158,4 @@ after = [4, 7]
 hitl = false
 risk = "low"
 refine = true
+notes = ["Story 3.7 : dm-view.ts garde dans sa Map de positions un membre parti tant que le groupe reste ouvert ; « Vu par N » le compte. Filtrer seenBy sur group.members quand départ et exclusion arrivent."]

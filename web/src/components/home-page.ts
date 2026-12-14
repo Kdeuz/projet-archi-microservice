@@ -1,13 +1,15 @@
 import { LitElement, css, html } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
-import { ApiError, NetworkError, conversations, logout, type Conversation } from '../lib/api.ts';
+import { ApiError, NetworkError, conversations, logout, spaceMembers, spaces, type Conversation, type Member, type Space } from '../lib/api.ts';
 import { sharedStyles } from '../styles/shared.ts';
 import { navigate } from '../lib/router.ts';
 import { onFrame, startLive } from '../lib/live.ts';
 import { dmConversations, previewText } from '../lib/dm.ts';
+import { groupTitle, homeFrameEffect } from '../lib/group.ts';
 import { startProbe } from '../lib/probe.ts';
 import './friends-panel.ts';
 import './dm-view.ts';
+import './group-form.ts';
 
 /** Accueil connecté : trois colonnes, une seule sous 700 px. */
 @customElement('home-page')
@@ -38,7 +40,10 @@ export class HomePage extends LitElement {
   @property() username = '';
   @property() userId = '';
   @state() private dms: Conversation[] = [];
-  @state() private open: { conversationId: string; peerName: string } | null = null;
+  @state() private convs: Conversation[] = [];
+  @state() private groups: { space: Space; members: Member[] }[] = [];
+  @state() private creating = false;
+  @state() private open: { conversationId: string; peerName: string; spaceId?: string } | null = null;
   @state() private leaving = false;
   @state() private error = '';
 
@@ -46,6 +51,7 @@ export class HomePage extends LitElement {
   private stopProbe?: () => void;
   private offFrames?: () => void;
   private loadSeq = 0;
+  private groupSeq = 0;
 
   private start() {
     this.stopLive = startLive();
@@ -62,9 +68,12 @@ export class HomePage extends LitElement {
     super.connectedCallback();
     this.start();
     this.offFrames = onFrame((f) => {
-      if (['presence.self', 'message.created', 'message.updated'].includes(f.type)) void this.loadDms();
+      const fx = homeFrameEffect(f.type, f.data, this.open?.spaceId);
+      if (fx.close) this.open = null;
+      if (fx.reload === 'all') void this.loadAll();
+      else if (fx.reload === 'convs') void this.loadDms();
     });
-    void this.loadDms();
+    void this.loadAll();
   }
 
   disconnectedCallback() {
@@ -78,10 +87,51 @@ export class HomePage extends LitElement {
     const n = ++this.loadSeq;
     try {
       const r = await conversations();
-      if (n === this.loadSeq) this.dms = dmConversations(r.conversations);
+      if (n === this.loadSeq) {
+        this.convs = r.conversations;
+        this.dms = dmConversations(r.conversations);
+      }
     } catch {
       // la liste garde son dernier état
     }
+  }
+
+  /** Les groupes d'abord, puis les conversations (`client_rules`). */
+  private async loadAll() {
+    await this.loadGroups();
+    await this.loadDms();
+  }
+
+  private async loadGroups() {
+    const n = ++this.groupSeq;
+    try {
+      const r = await spaces();
+      const list = await Promise.all(
+        r.spaces
+          .filter((sp) => sp.kind === 'group')
+          .map(async (space) => ({
+            space,
+            members: await spaceMembers(space.space_id).then((m) => m.members).catch(() => [] as Member[]),
+          })),
+      );
+      if (n === this.groupSeq) this.groups = list;
+    } catch {
+      // la liste garde son dernier état
+    }
+  }
+
+  private async openGroup(space: Space) {
+    await this.loadAll();
+    this.creating = false;
+    this.open = { conversationId: space.conversation_id, peerName: '', spaceId: space.space_id };
+  }
+
+  private groupInfo() {
+    const o = this.open;
+    const g = o?.spaceId ? this.groups.find((x) => x.space.space_id === o.spaceId) : undefined;
+    if (!o || !g) return null;
+    const markers = this.convs.find((c) => c.conversation_id === o.conversationId)?.read_markers ?? [];
+    return { space: g.space, members: g.members, markers };
   }
 
   private async out() {
@@ -100,6 +150,14 @@ export class HomePage extends LitElement {
     }
   }
 
+  private renderOpen() {
+    const o = this.open!;
+    const group = this.groupInfo();
+    const title = group ? groupTitle(group.space, group.members, this.userId) : o.peerName;
+    return html`<dm-view .conversationId=${o.conversationId} .peerName=${title} .myId=${this.userId} .group=${group}
+      @close-dm=${() => { this.open = null; void this.loadDms(); }}></dm-view>`;
+  }
+
   private settings(e: Event) {
     e.preventDefault();
     navigate('/settings');
@@ -113,8 +171,14 @@ export class HomePage extends LitElement {
         <strong>Messages</strong>
         ${this.dms.length === 0
           ? html`<p class="hint">Aucune conversation.</p>`
-          : this.dms.map((c) => html`<button class="dm" @click=${() => (this.open = { conversationId: c.conversation_id, peerName: c.peer.username ?? 'Compte supprimé' })}>
-              <span>${c.peer.username ?? 'Compte supprimé'}</span><small>${previewText(c.last_message)}</small></button>`)}
+          : this.dms.map((c) => html`<button class="dm" @click=${() => { this.creating = false; this.open = { conversationId: c.conversation_id, peerName: c.peer?.username ?? 'Compte supprimé' }; }}>
+              <span>${c.peer?.username ?? 'Compte supprimé'}</span><small>${previewText(c.last_message)}</small></button>`)}
+        <strong style="margin-top:var(--s4)">Groupes</strong>
+        ${this.groups.length === 0
+          ? html`<p class="hint">Aucun groupe.</p>`
+          : this.groups.map((g) => html`<button class="dm" @click=${() => { this.creating = false; this.open = { conversationId: g.space.conversation_id, peerName: '', spaceId: g.space.space_id }; }}>
+              <span>${groupTitle(g.space, g.members, this.userId)}</span><small>${previewText(this.convs.find((c) => c.conversation_id === g.space.conversation_id)?.last_message ?? null)}</small></button>`)}
+        <button class="link" style="align-self:flex-start;margin-top:var(--s2)" @click=${() => { this.open = null; this.creating = true; }}>Nouveau groupe</button>
         <div class="me">
           <div class="av" aria-hidden="true">${this.username.charAt(0).toUpperCase()}</div>
           <div class="name">${this.username}</div>
@@ -126,9 +190,11 @@ export class HomePage extends LitElement {
         ${this.error ? html`<div class="alert err" role="alert" style="margin:8px 0 0">${this.error}</div>` : ''}
       </aside>
       <section class="feed">
-        ${this.open
-          ? html`<dm-view .conversationId=${this.open.conversationId} .peerName=${this.open.peerName} .myId=${this.userId}
-              @close-dm=${() => { this.open = null; void this.loadDms(); }}></dm-view>`
+        ${this.creating
+          ? html`<group-form @open-group=${(e: CustomEvent<Space>) => void this.openGroup(e.detail)}
+              @close-dm=${() => { this.creating = false; }}></group-form>`
+          : this.open
+          ? this.renderOpen()
           : html`<h2>Bienvenue, ${this.username}</h2>
         <friends-panel @open-dm=${(e: CustomEvent) => { this.open = e.detail; void this.loadDms(); }}></friends-panel>`}
       </section>

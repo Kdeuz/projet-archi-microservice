@@ -194,7 +194,7 @@ export interface Message {
   seq: number;
   last_change_seq: number;
   author_id: string | null;
-  state: 'sent' | 'edited' | 'deleted';
+  state: 'sent' | 'edited' | 'deleted' | 'removed';
   content: string | null;
   created_at: string;
   edited_at: string | null;
@@ -204,8 +204,34 @@ export interface Conversation {
   conversation_id: string;
   kind: string;
   seq: number;
-  peer: { user_id: string | null; username: string | null; avatar_file_id: string | null };
+  peer?: { user_id: string | null; username: string | null; avatar_file_id: string | null };
+  space_id?: string;
+  read_markers?: ReadMarker[];
   last_message: Message | null;
+}
+export interface ReadMarker {
+  user_id: string;
+  last_read_seq: number;
+}
+export interface Space {
+  space_id: string;
+  kind: string;
+  name: string | null;
+  icon_file_id: string | null;
+  background_file_id: string | null;
+  conversation_id: string;
+  member_count: number;
+  group?: { admin_id: string; add_policy: string };
+}
+export interface Member {
+  space_id: string;
+  user_id: string;
+  username: string | null;
+  avatar_file_id: string | null;
+  nickname: string | null;
+  is_admin: boolean;
+  joined_at: string;
+  presence?: Presence | null;
 }
 
 const conv = (id: string) => `${CORE}/conversations/${encodeURIComponent(id)}`;
@@ -229,3 +255,12 @@ export const deleteMessage = (id: string, messageId: string) =>
 export const serverClock = () => call<{ now: string }>('GET', CORE + '/clock');
 export const sendLatencySamples = (samples: { message_id: string; latency_ms: number }[]) =>
   call<void>('POST', CORE + '/latency-samples', { samples });
+
+export const createGroup = (memberIds: string[], name: string | null) =>
+  call<Space>('POST', CORE + '/groups', { member_ids: memberIds, name });
+export const spaces = () => call<{ spaces: Space[] }>('GET', CORE + '/spaces');
+export const spaceMembers = (spaceId: string) =>
+  call<{ members: Member[] }>('GET', `${CORE}/spaces/${encodeURIComponent(spaceId)}/members`);
+export const markRead = (id: string, seq: number) => call<void>('PUT', `${conv(id)}/read-marker`, { seq });
+export const removeMessage = (id: string, messageId: string) =>
+  call<void>('POST', `${conv(id)}/messages/${encodeURIComponent(messageId)}/removal`);

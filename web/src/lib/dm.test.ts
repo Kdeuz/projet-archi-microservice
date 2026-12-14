@@ -30,6 +30,7 @@ test('dmConversations et previewText', () => {
   assert.equal(previewText(null), '');
   assert.equal(previewText(msg('a', 1)), 'a');
   assert.equal(previewText(msg('a', 1, 1, null)), 'Message supprimé');
+  assert.equal(previewText({ ...msg('a', 1, 1, null), state: 'removed' }), 'Message retiré');
 });
 
 test('messageErrorText', () => {
@@ -39,6 +40,8 @@ test('messageErrorText', () => {
   assert.equal(messageErrorText(e(422, 'message_too_long')), 'Ton message dépasse 2 000 caractères.');
   assert.match(messageErrorText(e(403, 'dm_refused')), /plus amis/);
   assert.equal(messageErrorText(e(403, 'not_author')), 'Ce message ne peut plus être modifié.');
+  assert.equal(messageErrorText(e(403, 'permission_denied')), "Seul l'admin du groupe peut faire ça.");
+  assert.equal(messageErrorText(e(409, 'message_removed')), 'Ce message a été retiré.');
   assert.equal(messageErrorText(e(409, 'message_deleted')), 'Ce message ne peut plus être modifié.');
   assert.equal(messageErrorText(e(429, 'rate_limited', 12)), 'Trop de tentatives. Réessaie dans 12 s.');
   assert.equal(messageErrorText(e(500, 'x')), 'Une erreur est survenue. Réessaie.');

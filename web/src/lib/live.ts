@@ -15,6 +15,13 @@ export function onFrame(l: Listener): () => void {
   return () => listeners.delete(l);
 }
 
+let send: (type: string, data: Record<string, unknown>) => void = () => {};
+
+/** Écrit une trame client sur la socket courante si elle est ouverte, sinon rien. */
+export function sendFrame(type: string, data: Record<string, unknown>): void {
+  send(type, data);
+}
+
 /** `4003` : session révoquée, retour à `/login` ; sinon nouvel essai. */
 export function closeAction(code: number): 'login' | 'retry' {
   return code === 4003 ? 'login' : 'retry';
@@ -81,6 +88,9 @@ export function startLive(): () => void {
     lastActivity = now;
     ws.send(JSON.stringify({ type: 'activity', data: {} }));
   };
+  send = (type, data) => {
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type, data }));
+  };
   window.addEventListener('pointerdown', activity);
   window.addEventListener('keydown', activity);
 
@@ -88,6 +98,7 @@ export function startLive(): () => void {
 
   return () => {
     stopped = true;
+    send = () => {};
     clearTimeout(timer);
     window.removeEventListener('pointerdown', activity);
     window.removeEventListener('keydown', activity);
