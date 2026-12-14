@@ -11,3 +11,11 @@
 - source_plan: `docs/initiative-messagerie/tickets/epic-groupes-prives/tickets/story-frontend-membres-et-personnalisation-plan.md`
   summary: Make `Entrée` in a `text-field` submit its outer `<form>` (`web/src/components/text-field.ts`).
   evidence: The `<input>` lives in the shadow DOM of `text-field`, so it has no form owner and implicit submission does not reach the outer form. `Entrée` in the group name field (`group-form.ts`, `group-panel.ts`) does nothing; EXPERIENCE.md asks that `Entrée` submits. Same component in every form, so the issue predates story 3.8.
+
+- source_plan: `docs/initiative-messagerie/tickets/epic-serveurs-et-salons/tickets/story-frontend-serveurs-salons-et-invitations-plan.md`
+  summary: Let the client tell a channel `message.created` from a DM or group one, so it stops calling `GET /conversations` for channels of servers that are not open.
+  evidence: `services/core/src/messages.rs` `publish` sends only `conversation_id`, `seq` and `message`; `homeFrameEffect` (`web/src/lib/group.ts`) reloads the conversation list on every `message.created`. Story 4.7 skips the reload for channels of the open server only; the rest needs a `space_id` or `kind` in the frame, a backend and contract change that story 4.7 excludes.
+
+- source_plan: `docs/initiative-messagerie/tickets/epic-serveurs-et-salons/tickets/story-frontend-serveurs-salons-et-invitations-plan.md`
+  summary: Add a DOM test harness to `web/` so component behavior (app-root invite flow, channel mode of `dm-view`, rail) gets automated tests.
+  evidence: `web/` runs `node --test` on pure functions only; E04-REQ-11 and E04-REQ-24 of story 4.7, like the screens of earlier frontend stories, rest on manual checks. A harness means a new npm package, so a veille and an ADR first.

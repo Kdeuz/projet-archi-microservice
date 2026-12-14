@@ -245,9 +245,10 @@ export interface Space {
   name: string | null;
   icon_file_id: string | null;
   background_file_id: string | null;
-  conversation_id: string;
+  conversation_id: string | null;
   member_count: number;
   group?: { admin_id: string; add_policy: string };
+  server?: { owner_id: string };
 }
 export interface Member {
   space_id: string;
@@ -256,6 +257,7 @@ export interface Member {
   avatar_file_id: string | null;
   nickname: string | null;
   is_admin: boolean;
+  is_owner?: boolean;
   joined_at: string;
   presence?: Presence | null;
 }
@@ -323,3 +325,53 @@ export const leaveSpace = (spaceId: string, successorId?: string) =>
 export const setNickname = (spaceId: string, userId: string, nickname: string | null) =>
   call<Member>('PUT', `${sp(spaceId)}/members/${encodeURIComponent(userId)}/nickname`, { nickname });
 export const spaceImageUrl = (fileId: string) => `/api/media/space-images/${encodeURIComponent(fileId)}`;
+
+export interface Category {
+  category_id: string;
+  space_id: string;
+  name: string;
+  position: number;
+}
+export interface Channel {
+  conversation_id: string;
+  space_id: string;
+  name: string;
+  category_id: string | null;
+  position: number;
+}
+export interface ServerLayout {
+  space_id: string;
+  categories: Category[];
+  channels: Channel[];
+}
+export interface ChannelRead {
+  conversation_id: string;
+  seq: number;
+  last_read_seq: number;
+}
+export interface Invite {
+  code: string;
+  space_id: string;
+  creator_id: string | null;
+  created_at: string;
+  expires_at: string | null;
+  max_uses: number | null;
+  uses: number;
+}
+export interface InvitePreview {
+  code: string;
+  expires_at: string | null;
+  space: { space_id: string; name: string; icon_file_id: string | null; member_count: number };
+  is_member: boolean;
+}
+
+export const createServer = (name: string) => call<Space>('POST', CORE + '/servers', { name });
+export const serverChannels = (id: string) =>
+  call<{ layout: ServerLayout; channels: ChannelRead[] }>('GET', `${CORE}/servers/${encodeURIComponent(id)}/channels`);
+export const createInvite = (id: string, maxAgeSeconds: number | null, maxUses: number | null) =>
+  call<Invite>('POST', `${CORE}/servers/${encodeURIComponent(id)}/invites`, { max_age_seconds: maxAgeSeconds, max_uses: maxUses });
+export const invitePreview = (code: string) =>
+  call<InvitePreview>('GET', `${CORE}/invites/${encodeURIComponent(code)}`);
+/** `201` : entré ; `200` : déjà membre. Les deux mènent au serveur. */
+export const acceptInvite = (code: string) =>
+  call<Space>('POST', `${CORE}/invites/${encodeURIComponent(code)}/accept`);

@@ -50,6 +50,7 @@ export class DmView extends LitElement {
   @property() conversationId = '';
   @property() peerName = '';
   @property() myId = '';
+  @property({ type: Boolean }) channel = false;
   @property({ attribute: false }) group: GroupInfo | null = null;
   @property({ attribute: false }) markers: ReadMarker[] = [];
 
@@ -313,7 +314,8 @@ export class DmView extends LitElement {
       ${g && g.space.group?.admin_id === this.myId && !mine && !gone
         ? html`<div class="actions"><button class="btn ghost small" @click=${() => this.retire(m)}>Retirer</button></div>`
         : nothing}
-      ${g ? (seen > 0 ? html`<div class="seen">Vu par ${seen}</div>` : nothing)
+      ${this.channel ? nothing
+        : g ? (seen > 0 ? html`<div class="seen">Vu par ${seen}</div>` : nothing)
         : m.id === seenMsg ? html`<div class="seen">Vu</div>` : nothing}
     </div>`;
   }
@@ -327,9 +329,9 @@ export class DmView extends LitElement {
         <button class="btn ghost small" @click=${() => this.dispatchEvent(new CustomEvent('close-dm', { bubbles: true, composed: true }))}>Retour</button>
         ${icon ? html`<img src=${spaceImageUrl(icon)} alt="" />` : nothing}
         <h2>${this.peerName}</h2>
-        ${g ? html`<button class="btn ghost small" @click=${() => { this.panel = !this.panel; this.lastId = ''; }}>${this.panel ? 'Discussion' : 'Membres'}</button>` : nothing}
+        ${g && !this.channel ? html`<button class="btn ghost small" @click=${() => { this.panel = !this.panel; this.lastId = ''; }}>${this.panel ? 'Discussion' : 'Membres'}</button>` : nothing}
       </header>
-      ${g && this.panel
+      ${g && this.panel && !this.channel
         ? html`<group-panel .group=${g} .myId=${this.myId}></group-panel>`
         : this.renderChat(bg)}
     `;
