@@ -1,11 +1,11 @@
 import { LitElement, css, html } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
-import { ApiError, NetworkError, conversations, logout, spaceMembers, spaces, type Conversation, type Member, type Space } from '../lib/api.ts';
+import { ApiError, NetworkError, conversations, logout, spaceMembers, spaces, type Conversation, type Member, type Presence, type Space } from '../lib/api.ts';
 import { sharedStyles } from '../styles/shared.ts';
 import { navigate } from '../lib/router.ts';
 import { onFrame, startLive } from '../lib/live.ts';
 import { dmConversations, previewText } from '../lib/dm.ts';
-import { groupTitle, homeFrameEffect } from '../lib/group.ts';
+import { applyPresence, groupTitle, homeFrameEffect } from '../lib/group.ts';
 import { startProbe } from '../lib/probe.ts';
 import './friends-panel.ts';
 import './dm-view.ts';
@@ -69,6 +69,10 @@ export class HomePage extends LitElement {
     super.connectedCallback();
     this.start();
     this.offFrames = onFrame((f) => {
+      if (f.type === 'presence.updated') {
+        this.groups = applyPresence(this.groups, f.data.user_id as string, (f.data.status as Presence | null) ?? null);
+        return;
+      }
       const fx = homeFrameEffect(f.type, f.data, this.open?.spaceId);
       if (fx.close) this.open = null;
       if (fx.reload === 'all') void this.loadAll();
@@ -156,6 +160,7 @@ export class HomePage extends LitElement {
     const group = this.groupInfo();
     const title = group ? groupTitle(group.space, group.members, this.userId) : o.peerName;
     return html`<dm-view .conversationId=${o.conversationId} .peerName=${title} .myId=${this.userId} .group=${group}
+      @group-changed=${(e: CustomEvent<{ left: boolean }>) => { if (e.detail.left) this.open = null; void this.loadAll(); }}
       @close-dm=${() => { this.open = null; void this.loadDms(); }}></dm-view>`;
   }
 

@@ -1,4 +1,4 @@
-import { ApiError, NetworkError, type Member, type Message, type Space } from './api.ts';
+import { ApiError, NetworkError, type Friend, type ImageSlot, type Member, type Message, type Presence, type Space } from './api.ts';
 import { NETWORK_TEXT } from './friends.ts';
 import { messageErrorText } from './dm.ts';
 
@@ -19,8 +19,8 @@ export function groupTitle(space: Space, members: Member[], myId: string): strin
 }
 
 /** Membres autres que l'auteur ayant lu au moins ce message. */
-export const seenBy = (markers: Map<string, number>, m: Message): number =>
-  [...markers].filter(([u, s]) => u !== m.author_id && s >= m.seq).length;
+export const seenBy = (markers: Map<string, number>, m: Message, current?: Set<string>): number =>
+  [...markers].filter(([u, s]) => u !== m.author_id && s >= m.seq && (!current || current.has(u))).length;
 
 export function typingText(names: string[]): string {
   if (names.length === 0) return '';
@@ -69,3 +69,50 @@ export function homeFrameEffect(
   else if (type === 'message.created' || type === 'message.updated') reload = 'convs';
   return { close, reload };
 }
+
+/** Texte d'erreur du panneau de groupe. */
+export function panelErrorText(e: unknown, invalid?: string): string {
+  if (e instanceof NetworkError) return NETWORK_TEXT;
+  if (e instanceof ApiError) {
+    switch (e.code) {
+      case 'member_add_refused': return "Cette personne n'est pas ton amie.";
+      case 'already_member': return 'Cette personne est déjà dans le groupe.';
+      case 'space_full': return 'Le groupe est complet (10 membres).';
+      case 'permission_denied': return "Tu n'as pas le droit de faire ça.";
+      case 'ticket_invalid': return "L'envoi a expiré. Réessaie.";
+      case 'validation_failed': return invalid ?? 'Valeur refusée. Vérifie la longueur du texte.';
+    }
+    if (e.status === 413) return 'Image trop lourde.';
+    if (e.status === 415) return 'Format refusé : JPEG ou PNG seulement.';
+    if (e.status === 404) return "Ce membre n'est plus dans le groupe.";
+  }
+  return messageErrorText(e);
+}
+
+const IMAGE_MAX = { icon: 2 * 1024 * 1024, background: 5 * 1024 * 1024 };
+
+/** Contrôle local d'une image : texte du refus, ou `null` si elle passe. */
+export function imageCheck(file: { type: string; size: number }, slot: ImageSlot): string | null {
+  if (file.type !== 'image/jpeg' && file.type !== 'image/png') return 'Format refusé : JPEG ou PNG seulement.';
+  if (file.size > IMAGE_MAX[slot]) return slot === 'icon' ? 'Photo trop lourde (2 Mo au plus).' : 'Fond trop lourd (5 Mo au plus).';
+  return null;
+}
+
+/** Texte rogné ; vide → `null`. */
+export const cleanText = (raw: string): string | null => raw.trim() || null;
+
+export function applyPresence<G extends { members: Member[] }>(groups: G[], userId: string, status: Presence | null): G[] {
+  return groups.map((g) => ({ ...g, members: g.members.map((m) => (m.user_id === userId ? { ...m, presence: status } : m)) }));
+}
+
+export const GROUP_MAX = 10;
+
+/** Le formulaire d'ajout s'affiche : admin, ou `all_members`, et place libre. */
+export const canAdd = (space: Space, myId: string): boolean =>
+  space.member_count < GROUP_MAX && (space.group?.admin_id === myId || space.group?.add_policy === 'all_members');
+
+/** Amis qui ne sont pas encore membres. */
+export const addCandidates = (list: Friend[], members: Member[]): Friend[] => {
+  const ids = new Set(members.map((m) => m.user_id));
+  return list.filter((f) => !ids.has(f.user_id));
+};
