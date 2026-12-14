@@ -48,7 +48,7 @@ slug = "epic-droits-et-moderation-manuelle"
 title = "Droits et modération manuelle"
 description = "Admins et modérateurs règlent rôles et droits et sanctionnent, dans les serveurs et les groupes privés. Chaque action entre au journal d'audit."
 covers = ["E05", "CAP-6", "CAP-7"]
-okrs = ["OKR-4", "OKR-5"]
+okrs = ["OKR-1", "OKR-4", "OKR-5"]
 after = [
   { epic = 3, needs = "groupes privés, leurs membres et le journal d'audit" },
   { epic = 4, needs = "serveurs, salons et liens d'invitation" },

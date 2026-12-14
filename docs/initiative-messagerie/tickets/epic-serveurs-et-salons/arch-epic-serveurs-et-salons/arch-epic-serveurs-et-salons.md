@@ -311,7 +311,7 @@ sequenceDiagram
 - **Rule:** chaque membre règle son propre pseudo. Le propriétaire règle le pseudo de tout membre.
 - **Rule:** le propriétaire ne quitte pas le serveur : `core` répond `409 owner_cannot_leave`.
 - **Rule:** à la suppression du compte du propriétaire, `core` donne le rôle au membre au `joined_at` le plus ancien, à égalité le plus petit `user_id`. Sans autre membre, `core` supprime le serveur.
-- **Rule:** en E04, personne n'exclut un membre ni ne retire un message dans un serveur : `403 permission_denied`.
+- **Rule:** en E04, personne n'exclut un membre ni ne retire un message dans un serveur : `403 permission_denied`. Remplacée en E05 par les droits `kick_members` et `manage_messages` (AD-58, AD-61 de l'[arch-epic de E05](../../epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle.md)).
 - **Rule:** `core` inscrit `owner.transferred` au journal d'audit (AD-42).
 - **Why:** choix du porteur du produit du 2026-12-14. E05 ajoute rôles et droits sans changer `servers.owner_id`.
 
@@ -325,7 +325,7 @@ sequenceDiagram
 - **Rule:** supprimer une catégorie place ses salons hors catégorie. Supprimer un salon efface ses messages et ses positions de lecture.
 - **Rule:** le propriétaire peut supprimer le dernier salon, « général » compris. Le serveur reste, sans salon, jusqu'à la création d'un autre.
 - **Rule:** un serveur compte 100 salons et 50 catégories au plus ; au-delà, `409 layout_full`.
-- **Rule:** en E04, chaque membre lit et écrit dans chaque salon de son serveur. E05 ajoute les droits par salon.
+- **Rule:** en E04, chaque membre lit et écrit dans chaque salon de son serveur. E05 ajoute les droits par salon. Tranché par AD-60 de l'[arch-epic de E05](../../epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle.md) : salons privés réservés à des rôles.
 - **Rule:** l'envoi revérifie le salon sous le verrou d'espace.
 - **Why:** choix du porteur du produit du 2026-12-14. Le PRD définit Salon comme une Conversation d'un serveur, rangée dans une catégorie.
 
