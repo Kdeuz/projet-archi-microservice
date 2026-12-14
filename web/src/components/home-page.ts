@@ -5,7 +5,7 @@ import { ApiError, NetworkError, conversations, logout, setPresence, spaceMember
 import { sharedStyles } from '../styles/shared.ts';
 import { navigate } from '../lib/router.ts';
 import { onFrame, startLive } from '../lib/live.ts';
-import { dmConversations, previewText } from '../lib/dm.ts';
+import { DELETED_USER, dmConversations, previewText } from '../lib/dm.ts';
 import { applyPresence, groupTitle, homeFrameEffect } from '../lib/group.ts';
 import { PRESENCES, presenceColor, presenceErrorText, selfPresence } from '../lib/presence.ts';
 import { presenceLabel } from '../lib/friends.ts';
@@ -13,6 +13,7 @@ import { startProbe } from '../lib/probe.ts';
 import './friends-panel.ts';
 import './dm-view.ts';
 import './group-form.ts';
+import './user-avatar.ts';
 
 /** Accueil connecté : trois colonnes, une seule sous 700 px. */
 @customElement('home-page')
@@ -27,7 +28,7 @@ export class HomePage extends LitElement {
       .side { background: #202225; padding: var(--s4); display: flex; flex-direction: column; }
       .side img { height: 28px; width: auto; align-self: flex-start; margin-bottom: var(--s4); }
       .me { margin-top: auto; display: flex; align-items: center; gap: 10px; background: #18191c; border-radius: var(--r-md); padding: var(--s2); }
-      .av { position: relative; width: 36px; height: 36px; border-radius: 9999px; background: var(--accent); display: grid; place-items: center; font-weight: 700; }
+      .av { position: relative; flex: none; width: 36px; height: 36px; line-height: 0; }
       .sdot { position: absolute; right: -2px; bottom: -2px; width: 12px; height: 12px; border-radius: 9999px; border: 2px solid #18191c; box-sizing: border-box; }
       .who { flex: 1; min-width: 0; }
       .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
@@ -47,6 +48,7 @@ export class HomePage extends LitElement {
 
   @property() username = '';
   @property() userId = '';
+  @property({ attribute: false }) avatarFileId: string | null = null;
   @state() private dms: Conversation[] = [];
   @state() private convs: Conversation[] = [];
   @state() private groups: { space: Space; members: Member[] }[] = [];
@@ -146,8 +148,7 @@ export class HomePage extends LitElement {
     const o = this.open;
     const g = o?.spaceId ? this.groups.find((x) => x.space.space_id === o.spaceId) : undefined;
     if (!o || !g) return null;
-    const markers = this.convs.find((c) => c.conversation_id === o.conversationId)?.read_markers ?? [];
-    return { space: g.space, members: g.members, markers };
+    return { space: g.space, members: g.members };
   }
 
   private async out() {
@@ -170,7 +171,7 @@ export class HomePage extends LitElement {
     const o = this.open!;
     const group = this.groupInfo();
     const title = group ? groupTitle(group.space, group.members, this.userId) : o.peerName;
-    return html`<dm-view .conversationId=${o.conversationId} .peerName=${title} .myId=${this.userId} .group=${group}
+    return html`<dm-view .conversationId=${o.conversationId} .peerName=${title} .myId=${this.userId} .group=${group} .markers=${this.convs.find((c) => c.conversation_id === o.conversationId)?.read_markers ?? []}
       @group-changed=${(e: CustomEvent<{ left: boolean }>) => { if (e.detail.left) this.open = null; void this.loadAll(); }}
       @close-dm=${() => { this.open = null; void this.loadDms(); }}></dm-view>`;
   }
@@ -206,8 +207,8 @@ export class HomePage extends LitElement {
         <strong>Messages</strong>
         ${this.dms.length === 0
           ? html`<p class="hint">Aucune conversation.</p>`
-          : this.dms.map((c) => html`<button class="dm" @click=${() => { this.creating = false; this.open = { conversationId: c.conversation_id, peerName: c.peer?.username ?? 'Compte supprimé' }; }}>
-              <span>${c.peer?.username ?? 'Compte supprimé'}</span><small>${previewText(c.last_message)}</small></button>`)}
+          : this.dms.map((c) => html`<button class="dm" @click=${() => { this.creating = false; this.open = { conversationId: c.conversation_id, peerName: c.peer?.username ?? DELETED_USER }; }}>
+              <span style="display:flex;align-items:center;gap:var(--s2)"><user-avatar .fileId=${c.peer?.avatar_file_id ?? null} .size=${28}></user-avatar>${c.peer?.username ?? DELETED_USER}</span><small>${previewText(c.last_message)}</small></button>`)}
         <strong style="margin-top:var(--s4)">Groupes</strong>
         ${this.groups.length === 0
           ? html`<p class="hint">Aucun groupe.</p>`
@@ -215,7 +216,7 @@ export class HomePage extends LitElement {
               <span>${groupTitle(g.space, g.members, this.userId)}</span><small>${previewText(this.convs.find((c) => c.conversation_id === g.space.conversation_id)?.last_message ?? null)}</small></button>`)}
         <button class="link" style="align-self:flex-start;margin-top:var(--s2)" @click=${() => { this.open = null; this.creating = true; }}>Nouveau groupe</button>
         <div class="me">
-          <div class="av" aria-hidden="true">${this.username.charAt(0).toUpperCase()}<span class="sdot" aria-hidden="true" style="background:${presenceColor(this.self?.effective ?? null)}"></span></div>
+          <div class="av" aria-hidden="true"><user-avatar .fileId=${this.avatarFileId} .size=${36}></user-avatar><span class="sdot" style="background:${presenceColor(this.self?.effective ?? null)}"></span></div>
           <div class="who"><div class="name">${this.username}</div><div class="eff" role="status">${this.self ? presenceLabel(this.self.effective) : ''}</div></div>
           <a class="link out" href="/settings" @click=${this.settings}>Mon compte</a>
           <button class="link out" ?disabled=${this.leaving} @click=${this.out}>

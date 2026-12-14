@@ -24,6 +24,7 @@ use crate::{
         Access, Scope, friends, internal, message_columns, message_json, not_found, recipients,
     },
     delivery::Deliveries,
+    moderation::Verdict,
     profiles, spaces,
     state::AppState,
 };
@@ -87,7 +88,7 @@ pub(crate) async fn begin(
             }
             profiles::lock_actor(&mut tx, access.me).await?;
         }
-        Scope::Group { space_id } => {
+        Scope::Group { space_id } | Scope::Channel { space_id } => {
             let locked: Option<Uuid> =
                 sqlx::query_scalar("SELECT id FROM spaces WHERE id = $1 FOR SHARE")
                     .bind(space_id)
@@ -109,6 +110,18 @@ pub(crate) async fn begin(
             if !member {
                 return Err(not_found());
             }
+            if matches!(access.scope, Scope::Channel { .. }) {
+                // Le salon a pu disparaître entre la lecture de l'accès et le verrou d'espace.
+                let exists: bool =
+                    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM conversations WHERE id = $1)")
+                        .bind(access.conversation_id)
+                        .fetch_one(&mut *tx)
+                        .await
+                        .map_err(internal)?;
+                if !exists {
+                    return Err(not_found());
+                }
+            }
         }
     }
     Ok(tx)
@@ -116,7 +129,7 @@ pub(crate) async fn begin(
 
 /// Amitié acceptée requise (AD-31) : sans autre participant, jamais.
 async fn require_friends(tx: &mut PgConnection, access: &Access) -> Result<(), Problem> {
-    if matches!(access.scope, Scope::Group { .. }) {
+    if matches!(access.scope, Scope::Group { .. } | Scope::Channel { .. }) {
         return Ok(());
     }
     match access.pair() {
@@ -164,6 +177,25 @@ async fn publish(
         );
     }
     deliveries.publish(&state.nats).await;
+}
+
+/// Message de salon commité : la porte de modération passe avant toute livraison (AD-49).
+/// Les MP et les groupes ne passent pas par elle.
+async fn deliver(
+    state: &AppState,
+    access: &Access,
+    users: Vec<Uuid>,
+    kind: &str,
+    seq: i64,
+    message: &Value,
+) {
+    if matches!(access.scope, Scope::Channel { .. }) {
+        match state.moderation.gate(message) {
+            Verdict::Deliver => publish(state, access, users, kind, seq, message).await,
+        }
+    } else {
+        publish(state, access, users, kind, seq, message).await;
+    }
 }
 
 /// `POST /conversations/{id}/messages`.
@@ -217,7 +249,7 @@ async fn send(
     let message = fetch_message(&mut tx, id).await?;
     let users = recipients(&mut tx, &access).await?;
     tx.commit().await.map_err(internal)?;
-    publish(&state, &access, users, "message.created", seq, &message).await;
+    deliver(&state, &access, users, "message.created", seq, &message).await;
     Ok((StatusCode::CREATED, Json(message)).into_response())
 }
 
@@ -276,7 +308,7 @@ async fn edit(
     let message = fetch_message(&mut tx, id).await?;
     let users = recipients(&mut tx, &access).await?;
     tx.commit().await.map_err(internal)?;
-    publish(&state, &access, users, "message.updated", seq, &message).await;
+    deliver(&state, &access, users, "message.updated", seq, &message).await;
     Ok(Json(message))
 }
 

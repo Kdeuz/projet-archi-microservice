@@ -5,6 +5,7 @@ import {
   updateSpace, uploadImage, type Friend, type ImageSlot, type Member, type Space,
 } from '../lib/api.ts';
 import { presenceLabel } from '../lib/friends.ts';
+import { DELETED_USER } from '../lib/dm.ts';
 import { addCandidates, canAdd, cleanText, GROUP_MAX, imageCheck, panelErrorText } from '../lib/group.ts';
 import { sharedStyles } from '../styles/shared.ts';
 import './text-field.ts';
@@ -150,7 +151,7 @@ export class GroupPanel extends LitElement {
 
   private row(m: Member, admin: boolean) {
     const mine = m.user_id === this.myId;
-    const account = m.username ?? 'Compte supprimé';
+    const account = m.username ?? DELETED_USER;
     return html`<li>
       <div class="who">
         <strong>${m.nickname ?? account}</strong>
@@ -198,7 +199,7 @@ export class GroupPanel extends LitElement {
         ? html`<div class="row">
             <select aria-label="Ami à ajouter" .value=${this.pick} @change=${(e: Event) => (this.pick = (e.target as HTMLSelectElement).value)}>
               <option value="">Choisis un ami</option>
-              ${options.map((f) => html`<option value=${f.user_id}>${f.username ?? 'Compte supprimé'}</option>`)}
+              ${options.map((f) => html`<option value=${f.user_id}>${f.username ?? DELETED_USER}</option>`)}
             </select>
             <button class="btn small" ?disabled=${this.busy || !this.pick} @click=${() => void this.add()}>Ajouter</button>
           </div>
@@ -230,7 +231,7 @@ export class GroupPanel extends LitElement {
         ${admin && others.length > 0
           ? html`<select aria-label="Successeur" .value=${this.successor} @change=${(e: Event) => (this.successor = (e.target as HTMLSelectElement).value)}>
               <option value="">Le plus ancien membre devient admin</option>
-              ${others.map((m) => html`<option value=${m.user_id}>${m.nickname ?? m.username ?? 'Compte supprimé'}</option>`)}
+              ${others.map((m) => html`<option value=${m.user_id}>${m.nickname ?? m.username ?? DELETED_USER}</option>`)}
             </select>`
           : nothing}
         <button class="btn ghost small" ?disabled=${this.busy} @click=${() => this.leave(admin && others.length > 0)}>Quitter le groupe</button>

@@ -96,3 +96,4 @@ Verify: sur la pile `compose`, avec `curl` et `websocat` : `GET /spaces/{id}/mem
 ## Notes
 
 - Vérification au-delà des critères (risque élevé) : un transfert et un départ concurrents du même serveur laissent toujours un seul propriétaire, membre du serveur, test répété 50 fois.
+- La story 4.1 pose déjà 409 owner_cannot_leave dans members.rs (leave) et son test the_owner_cannot_leave_a_server : à reprendre, pas à refaire.

@@ -7,11 +7,13 @@ import {
 } from '../lib/api.ts';
 import { NETWORK_TEXT, actionErrorText, frameEffect, sentText, normalizeUsername, presenceLabel, requestErrorText } from '../lib/friends.ts';
 import { presenceColor } from '../lib/presence.ts';
+import { DELETED_USER } from '../lib/dm.ts';
 import { onFrame } from '../lib/live.ts';
 import { usernameError } from '../lib/validation.ts';
 import { sharedStyles } from '../styles/shared.ts';
 import type { TextField } from './text-field.ts';
 import './text-field.ts';
+import './user-avatar.ts';
 
 /** Amis, demandes et blocages, avec présence en direct. */
 @customElement('friends-panel')
@@ -148,7 +150,7 @@ export class FriendsPanel extends LitElement {
   }
 
   private name(u: string | null) {
-    return u ?? 'Compte supprimé';
+    return u ?? DELETED_USER;
   }
 
   render() {
@@ -194,6 +196,7 @@ export class FriendsPanel extends LitElement {
       ${this.friendList.length === 0
         ? html`<p class="empty">Tu n'as pas encore d'ami.</p>`
         : html`<ul>${this.friendList.map((f) => html`<li>
+            <user-avatar .fileId=${f.avatar_file_id} .size=${32}></user-avatar>
             <span class="who">${this.name(f.username)}</span>
             <span class="pres"><span class="dot" aria-hidden="true" style="background:${presenceColor(f.presence)};${f.presence ? '' : 'border:1px solid var(--muted)'}"></span>${presenceLabel(f.presence)}</span>
             ${this.btn(`m${f.user_id}`, 'Message', () => this.openMessage(f))}

@@ -58,8 +58,10 @@ async fn member_json(
 ) -> Result<Vec<Value>, Problem> {
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT m.space_id, m.user_id, p.username, p.avatar_file_id, m.nickname, \
-                g.admin_id = m.user_id AS is_admin, {} AS joined_at \
-         FROM members m JOIN groups g ON g.space_id = m.space_id \
+                COALESCE(g.admin_id = m.user_id, false) AS is_admin, \
+                COALESCE(sv.owner_id = m.user_id, false) AS is_owner, {} AS joined_at \
+         FROM members m LEFT JOIN groups g ON g.space_id = m.space_id \
+         LEFT JOIN servers sv ON sv.space_id = m.space_id \
          LEFT JOIN profile_copies p ON p.user_id = m.user_id \
          WHERE m.space_id = $1 AND ($2::uuid IS NULL OR m.user_id = $2) \
          ORDER BY m.joined_at, m.user_id",
@@ -80,6 +82,7 @@ async fn member_json(
                 "avatar_file_id": r.get::<Option<Uuid>, _>("avatar_file_id"),
                 "nickname": r.get::<Option<String>, _>("nickname"),
                 "is_admin": r.get::<bool, _>("is_admin"),
+                "is_owner": r.get::<bool, _>("is_owner"),
                 "joined_at": r.get::<String, _>("joined_at"),
             })
         })
@@ -150,19 +153,40 @@ async fn add_member(
     if target == me {
         return Err(Problem::new(ProblemCode::CannotTargetSelf));
     }
-    let (admin, policy): (Uuid, String) =
-        sqlx::query_as("SELECT admin_id, add_policy FROM groups WHERE space_id = $1")
-            .bind(space_id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(internal)?;
-    if policy == "admin_only" && admin != me {
-        return Err(Problem::new(ProblemCode::PermissionDenied));
+    let is_server: bool = sqlx::query_scalar("SELECT kind = 'server' FROM spaces WHERE id = $1")
+        .bind(space_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(internal)?;
+    if !is_server {
+        let (admin, policy): (Uuid, String) =
+            sqlx::query_as("SELECT admin_id, add_policy FROM groups WHERE space_id = $1")
+                .bind(space_id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(internal)?;
+        if policy == "admin_only" && admin != me {
+            return Err(Problem::new(ProblemCode::PermissionDenied));
+        }
     }
     // Même ordre que `create_group` : verrou de paire, copie de l'acteur, copie de la cible.
     Pair::new(me, target).lock(&mut tx).await?;
     profiles::lock_actor(&mut tx, me).await?;
-    profiles::lock_target(&mut tx, target).await?;
+    if is_server {
+        // Le plafond de serveurs de la cible se compte sous sa ligne en `FOR UPDATE` (AD-51).
+        // Cible supprimée : le refus vient ensuite de l'amitié effacée (`member_add_refused`).
+        profiles::lock_exclusive(&mut tx, target)
+            .await
+            .or_else(|p| {
+                if p.code() == ProblemCode::DmRefused {
+                    Ok(())
+                } else {
+                    Err(p)
+                }
+            })?;
+    } else {
+        profiles::lock_target(&mut tx, target).await?;
+    }
     if is_member(&mut tx, space_id, target).await? {
         return Err(Problem::new(ProblemCode::AlreadyMember));
     }
@@ -178,6 +202,13 @@ async fn add_member(
     .map_err(internal)?;
     if !friends {
         return Err(Problem::new(ProblemCode::MemberAddRefused));
+    }
+    if is_server {
+        let mut deliveries = Deliveries::default();
+        let member = join_server(&state, &mut tx, space_id, target, &mut deliveries).await?;
+        tx.commit().await.map_err(internal)?;
+        deliveries.publish(&state.nats).await;
+        return Ok((StatusCode::CREATED, Json(member)).into_response());
     }
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM members WHERE space_id = $1")
         .bind(space_id)
@@ -210,6 +241,55 @@ async fn add_member(
     Ok((StatusCode::CREATED, Json(member)).into_response())
 }
 
+/// Fonction d'entrée d'un serveur (AD-48) : plafonds `server_max_members` et `server_max_per_user`,
+/// inscription de `user`, trames `member.updated` (tous les membres) et `space.updated` (`user`).
+/// L'appelant tient `spaces` en `FOR UPDATE` et la copie de `user` en `FOR UPDATE`, et a contrôlé
+/// l'absence d'appartenance. Rend le membre ajouté.
+pub(crate) async fn join_server(
+    state: &AppState,
+    tx: &mut PgConnection,
+    space_id: Uuid,
+    user: Uuid,
+    deliveries: &mut Deliveries,
+) -> Result<Value, Problem> {
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM members WHERE space_id = $1")
+        .bind(space_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(internal)?;
+    if count >= state.config.server_max_members as i64 {
+        return Err(Problem::new(ProblemCode::SpaceFull));
+    }
+    let joined: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM members m JOIN spaces s ON s.id = m.space_id AND s.kind = 'server' \
+         WHERE m.user_id = $1",
+    )
+    .bind(user)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(internal)?;
+    if joined >= state.config.server_max_per_user as i64 {
+        return Err(Problem::new(ProblemCode::ServerLimitReached));
+    }
+    sqlx::query("INSERT INTO members (space_id, user_id) VALUES ($1, $2)")
+        .bind(space_id)
+        .bind(user)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    let member = one_member(&mut *tx, space_id, user).await?;
+    let space = space_json(&mut *tx, &[space_id])
+        .await?
+        .pop()
+        .ok_or_else(not_found)?;
+    let users = member_ids(&mut *tx, space_id).await?;
+    for u in &users {
+        deliveries.push(*u, "member.updated", json!({ "member": member }));
+    }
+    deliveries.push(user, "space.updated", json!({ "space": space }));
+    Ok(member)
+}
+
 #[derive(Deserialize)]
 struct LeaveQuery {
     successor_id: Option<String>,
@@ -230,9 +310,10 @@ pub(crate) async fn remove_member(
         sqlx::query_scalar("SELECT admin_id = $2 FROM groups WHERE space_id = $1")
             .bind(space_id)
             .bind(user)
-            .fetch_one(&mut *tx)
+            .fetch_optional(&mut *tx)
             .await
-            .map_err(internal)?;
+            .map_err(internal)?
+            .unwrap_or(false);
     let deleted = sqlx::query("DELETE FROM members WHERE space_id = $1 AND user_id = $2")
         .bind(space_id)
         .bind(user)
@@ -310,13 +391,25 @@ async fn leave(
     let space_id = parse_space_id(&raw)?;
     let mut tx = state.pool.begin().await.map_err(internal)?;
     lock_space(&mut tx, space_id, me).await?;
+    let is_owner: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM servers WHERE space_id = $1 AND owner_id = $2)",
+    )
+    .bind(space_id)
+    .bind(me)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(internal)?;
+    if is_owner {
+        return Err(Problem::new(ProblemCode::OwnerCannotLeave));
+    }
     let was_admin: bool =
         sqlx::query_scalar("SELECT admin_id = $2 FROM groups WHERE space_id = $1")
             .bind(space_id)
             .bind(me)
-            .fetch_one(&mut *tx)
+            .fetch_optional(&mut *tx)
             .await
-            .map_err(internal)?;
+            .map_err(internal)?
+            .unwrap_or(false);
     // Le successeur se contrôle avant d'écrire : un refus ne change rien.
     let successor = if was_admin {
         match query.successor_id.as_deref() {

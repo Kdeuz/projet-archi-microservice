@@ -4,7 +4,7 @@ use axum::extract::FromRef;
 use common::{TokenVerifier, ticket::TicketSigner};
 use sqlx::PgPool;
 
-use crate::{config::Config, probe::Limiter};
+use crate::{config::Config, moderation::ModerationGate, probe::Limiter};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -17,6 +17,8 @@ pub struct AppState {
     pub config: Arc<Config>,
     /// Un lot de latence par utilisateur et par fenêtre ; en mémoire, une instance de `core` (AD-25).
     pub latency_limiter: Arc<Limiter>,
+    /// Porte de modération des messages de salon (AD-49).
+    pub moderation: Arc<ModerationGate>,
 }
 
 impl AppState {
@@ -32,6 +34,7 @@ impl AppState {
             presence_timeout: config.presence_query_timeout,
             config: Arc::new(config.clone()),
             latency_limiter: Arc::new(Limiter::new(config.latency_batch_interval)),
+            moderation: Arc::new(ModerationGate::new()),
         })
     }
 }

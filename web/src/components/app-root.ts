@@ -22,6 +22,7 @@ export class AppRoot extends LitElement {
   @state() private username = '';
   @state() private userId = '';
   @state() private email = '';
+  @state() private avatarFileId: string | null = null;
   private seq = 0;
   private probing = false;
 
@@ -55,6 +56,7 @@ export class AppRoot extends LitElement {
         this.username = user.username;
         this.userId = user.id;
         this.email = user.email;
+        this.avatarFileId = user.avatar_file_id;
       } catch {
         if (seq !== this.seq) return;
         history.replaceState(null, '', '/login');
@@ -83,9 +85,9 @@ export class AppRoot extends LitElement {
       case 'confirm-email':
         return html`<confirm-email-page></confirm-email-page>`;
       case 'settings':
-        return html`<settings-page .email=${this.email}></settings-page>`;
+        return html`<settings-page .email=${this.email} .username=${this.username} .avatarFileId=${this.avatarFileId}></settings-page>`;
       case 'home':
-        return html`<home-page .username=${this.username} .userId=${this.userId}></home-page>`;
+        return html`<home-page .username=${this.username} .userId=${this.userId} .avatarFileId=${this.avatarFileId}></home-page>`;
       default:
         return html`<login-page></login-page>`;
     }

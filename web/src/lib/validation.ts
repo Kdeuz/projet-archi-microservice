@@ -3,6 +3,7 @@ export const USERNAME_MIN = 3;
 export const USERNAME_MAX = 15;
 export const PASSWORD_MIN = 4;
 export const PASSWORD_MAX = 15;
+export const AVATAR_MAX_BYTES = 2097152;
 
 const USERNAME_CHARSET = /^[a-z0-9_.]+$/;
 
@@ -31,4 +32,8 @@ export function passwordError(value: string): string | null {
 /** Un identifiant de connexion est une adresse s'il contient `@`. */
 export function isEmail(value: string): boolean {
   return value.includes('@');
+}
+
+export function avatarSizeError(size: number): string | null {
+  return size > AVATAR_MAX_BYTES ? 'L’image dépasse 2 Mo.' : null;
 }
