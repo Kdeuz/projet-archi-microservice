@@ -225,6 +225,7 @@ impl Core {
     pub async fn process(&self, envelope: &Envelope) -> bool {
         let handler = events::Handler {
             store: self.store.clone(),
+            nats: self.nats.clone(),
         };
         consumer::process(&self.pool, &handler, envelope)
             .await

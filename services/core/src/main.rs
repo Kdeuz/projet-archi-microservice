@@ -54,7 +54,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             "identity.export.requested".to_owned(),
         ],
         pool.clone(),
-        events::Handler { store },
+        events::Handler {
+            store,
+            nats: nats.clone(),
+        },
         common::consumer::BACKOFF,
     ));
     tokio::spawn(presence::run_subscriber(

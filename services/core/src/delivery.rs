@@ -1,9 +1,10 @@
 //! Trames à livrer sur `delivery.<user_id>` après le commit (AD-30). Pas d'outbox : NATS core.
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Deliveries(Vec<(Uuid, Value)>);
 
 impl Deliveries {

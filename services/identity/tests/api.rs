@@ -1963,7 +1963,12 @@ fn core_part(export_id: Uuid, part: &str) -> Value {
     })
 }
 
-const CORE_PARTS: [&str; 3] = ["core.friendships", "core.blocks", "core.messages"];
+const CORE_PARTS: [&str; 4] = [
+    "core.friendships",
+    "core.blocks",
+    "core.messages",
+    "core.memberships",
+];
 
 impl Api {
     async fn feed_core_parts(&self, export_id: Uuid, parts: &[&str]) {
@@ -2091,8 +2096,8 @@ async fn completeness_writes_parts_ready_once_even_for_simultaneous_parts(pool: 
     let ready = api.outbox("identity.export.parts_ready").await;
     assert_eq!(ready.len(), 1);
     assert_eq!(ready[0]["user_id"].as_str().unwrap().len(), 36);
-    assert_eq!(ready[0]["parts"].as_array().unwrap().len(), 6);
-    assert_eq!(api.count("SELECT count(*) FROM export_parts").await, 6);
+    assert_eq!(ready[0]["parts"].as_array().unwrap().len(), 7);
+    assert_eq!(api.count("SELECT count(*) FROM export_parts").await, 7);
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]

@@ -215,6 +215,90 @@ struct LeaveQuery {
     successor_id: Option<String>,
 }
 
+/// Retire `user` de l'espace (règle de départ unique : `leave` et la suppression de compte).
+/// Dernier membre : images libérées, groupe supprimé. Sinon `member.left` aux restants, puis
+/// `space.updated` si l'admin change (`successor` ou le plus ancien). Rend `true` si `user` était
+/// admin. L'espace est déjà verrouillé par l'appelant.
+pub(crate) async fn remove_member(
+    tx: &mut PgConnection,
+    space_id: Uuid,
+    user: Uuid,
+    successor: Option<Uuid>,
+    deliveries: &mut Deliveries,
+) -> Result<bool, Problem> {
+    let was_admin: bool =
+        sqlx::query_scalar("SELECT admin_id = $2 FROM groups WHERE space_id = $1")
+            .bind(space_id)
+            .bind(user)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(internal)?;
+    let deleted = sqlx::query("DELETE FROM members WHERE space_id = $1 AND user_id = $2")
+        .bind(space_id)
+        .bind(user)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?
+        .rows_affected();
+    if deleted == 0 {
+        return Ok(false);
+    }
+    let remaining = member_ids(&mut *tx, space_id).await?;
+    if remaining.is_empty() {
+        let images: Vec<Option<Uuid>> = sqlx::query_scalar(
+            "SELECT unnest(ARRAY[icon_file_id, background_file_id]) FROM spaces WHERE id = $1",
+        )
+        .bind(space_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(internal)?;
+        for file_id in images.into_iter().flatten() {
+            common::outbox::write(
+                &mut *tx,
+                "core.file.released",
+                json!({ "file_id": file_id, "owner_id": space_id }),
+            )
+            .await
+            .map_err(internal)?;
+        }
+        sqlx::query("DELETE FROM spaces WHERE id = $1")
+            .bind(space_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(internal)?;
+    } else {
+        let space = if was_admin {
+            // `member_ids` est trié par `(joined_at, user_id)` : le premier est le plus ancien.
+            let admin = successor.unwrap_or(remaining[0]);
+            sqlx::query("UPDATE groups SET admin_id = $2 WHERE space_id = $1")
+                .bind(space_id)
+                .bind(admin)
+                .execute(&mut *tx)
+                .await
+                .map_err(internal)?;
+            Some(
+                space_json(&mut *tx, &[space_id])
+                    .await?
+                    .pop()
+                    .ok_or_else(not_found)?,
+            )
+        } else {
+            None
+        };
+        for member in &remaining {
+            deliveries.push(
+                *member,
+                "member.left",
+                json!({ "space_id": space_id, "user_id": user }),
+            );
+        }
+        if let Some(space) = space {
+            push_space_updated(deliveries, &remaining, &space);
+        }
+    }
+    Ok(was_admin)
+}
+
 /// `DELETE /spaces/{space_id}/members/me?successor_id=`.
 async fn leave(
     State(state): State<AppState>,
@@ -248,66 +332,8 @@ async fn leave(
     } else {
         None
     };
-    sqlx::query("DELETE FROM members WHERE space_id = $1 AND user_id = $2")
-        .bind(space_id)
-        .bind(me)
-        .execute(&mut *tx)
-        .await
-        .map_err(internal)?;
-    let remaining = member_ids(&mut tx, space_id).await?;
     let mut deliveries = Deliveries::default();
-    if remaining.is_empty() {
-        let images: Vec<Option<Uuid>> = sqlx::query_scalar(
-            "SELECT unnest(ARRAY[icon_file_id, background_file_id]) FROM spaces WHERE id = $1",
-        )
-        .bind(space_id)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(internal)?;
-        for file_id in images.into_iter().flatten() {
-            common::outbox::write(
-                &mut tx,
-                "core.file.released",
-                json!({ "file_id": file_id, "owner_id": space_id }),
-            )
-            .await
-            .map_err(internal)?;
-        }
-        sqlx::query("DELETE FROM spaces WHERE id = $1")
-            .bind(space_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(internal)?;
-    } else {
-        let space = if was_admin {
-            // `member_ids` est trié par `(joined_at, user_id)` : le premier est le plus ancien.
-            let admin = successor.unwrap_or(remaining[0]);
-            sqlx::query("UPDATE groups SET admin_id = $2 WHERE space_id = $1")
-                .bind(space_id)
-                .bind(admin)
-                .execute(&mut *tx)
-                .await
-                .map_err(internal)?;
-            Some(
-                space_json(&mut tx, &[space_id])
-                    .await?
-                    .pop()
-                    .ok_or_else(not_found)?,
-            )
-        } else {
-            None
-        };
-        for user in &remaining {
-            deliveries.push(
-                *user,
-                "member.left",
-                json!({ "space_id": space_id, "user_id": me }),
-            );
-        }
-        if let Some(space) = space {
-            push_space_updated(&mut deliveries, &remaining, &space);
-        }
-    }
+    remove_member(&mut tx, space_id, me, successor, &mut deliveries).await?;
     tx.commit().await.map_err(internal)?;
     deliveries.push(me, "space.removed", json!({ "space_id": space_id }));
     deliveries.publish(&state.nats).await;
