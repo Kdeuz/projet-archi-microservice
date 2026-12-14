@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   ApiError,
   NetworkError,
+  addMember, excludeMember, imageTicket, leaveSpace, setAddPolicy, setNickname, spaceImageUrl, transferAdmin, updateSpace, uploadImage,
   confirmEmailChange,
   login,
   me,
@@ -257,4 +258,47 @@ test('/me/* : renouvellement puis appel rejoué', async () => {
 test('410 lu comme link_invalid', async () => {
   setFetch(async () => problem(410, 'link_invalid'));
   await assert.rejects(confirmEmailChange('t'), (e: ApiError) => e.status === 410 && e.code === 'link_invalid');
+});
+
+test('appels de membres et de personnalisation : URL, méthode, corps', async () => {
+  const seen: { url: string; init: RequestInit }[] = [];
+  setFetch(async (url, init) => {
+    seen.push({ url: String(url), init: init as RequestInit });
+    return new Response(null, { status: 204 });
+  });
+  await setAddPolicy('s', 'all_members');
+  await transferAdmin('s', 'u');
+  await updateSpace('s', { name: null });
+  await imageTicket('s', 'icon');
+  await addMember('s', 'u');
+  await excludeMember('s', 'u');
+  await leaveSpace('s');
+  await leaveSpace('s', 'n');
+  await setNickname('s', 'u', null);
+  const got = seen.map((r) => [r.init.method, r.url, r.init.body]);
+  assert.deepEqual(got, [
+    ['PATCH', '/api/core/groups/s', '{"add_policy":"all_members"}'],
+    ['PUT', '/api/core/groups/s/admin', '{"user_id":"u"}'],
+    ['PATCH', '/api/core/spaces/s', '{"name":null}'],
+    ['POST', '/api/core/spaces/s/image-upload-tickets', '{"slot":"icon"}'],
+    ['POST', '/api/core/spaces/s/members', '{"user_id":"u"}'],
+    ['DELETE', '/api/core/spaces/s/members/u', undefined],
+    ['DELETE', '/api/core/spaces/s/members/me', undefined],
+    ['DELETE', '/api/core/spaces/s/members/me?successor_id=n', undefined],
+    ['PUT', '/api/core/spaces/s/members/u/nickname', '{"nickname":null}'],
+  ]);
+  assert.equal(spaceImageUrl('f'), '/api/media/space-images/f');
+});
+
+test('uploadImage : Blob intact, sans type JSON, sans renouvellement', async () => {
+  const calls: { url: string; init: RequestInit }[] = [];
+  setFetch(async (url, init) => {
+    calls.push({ url: String(url), init: init as RequestInit });
+    return problem(401, 'unauthenticated');
+  });
+  const blob = new Blob(['abc'], { type: 'image/png' });
+  await assert.rejects(uploadImage('/api/media/files?ticket=t', blob), (e: ApiError) => e.status === 401);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].init.body, blob);
+  assert.equal((calls[0].init.headers as Record<string, string>)['Content-Type'], undefined);
 });

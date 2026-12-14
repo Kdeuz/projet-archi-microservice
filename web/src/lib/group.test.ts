@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ApiError, NetworkError, type Member, type Message, type Space } from './api.ts';
-import { groupErrorText, groupTitle, memberName, seenBy, typingText } from './group.ts';
+import { ApiError, NetworkError, type Friend, type Member, type Message, type Space } from './api.ts';
+import { addCandidates, applyPresence, canAdd, cleanText, imageCheck, panelErrorText, groupErrorText, groupTitle, memberName, seenBy, typingText } from './group.ts';
 
 const mem = (user_id: string, username: string | null, nickname: string | null = null) =>
   ({ user_id, username, nickname }) as Member;
@@ -88,4 +88,64 @@ test('homeFrameEffect', () => {
     assert.equal(homeFrameEffect(t, {}, 's').reload, 'all');
   for (const t of ['message.created', 'message.updated']) assert.deepEqual(homeFrameEffect(t, {}, 's'), { close: false, reload: 'convs' });
   assert.deepEqual(homeFrameEffect('typing.started', {}, 's'), { close: false, reload: null });
+});
+
+test('seenBy : membre parti ignoré', () => {
+  const m = { author_id: 'a', seq: 5 } as Message;
+  const markers = new Map([['b', 5], ['gone', 9]]);
+  assert.equal(seenBy(markers, m, new Set(['a', 'b'])), 1);
+  assert.equal(seenBy(markers, m), 2);
+});
+
+test('panelErrorText', () => {
+  const e = (status: number, code: string) => new ApiError(status, code, [], null, false);
+  assert.equal(panelErrorText(new NetworkError()).includes('réseau'), true);
+  assert.equal(panelErrorText(e(409, 'space_full')), 'Le groupe est complet (10 membres).');
+  assert.match(panelErrorText(e(409, 'already_member')), /déjà/);
+  assert.match(panelErrorText(e(403, 'member_add_refused')), /ami/);
+  assert.match(panelErrorText(e(403, 'permission_denied')), /droit/);
+  assert.equal(panelErrorText(e(404, 'not_found')), "Ce membre n'est plus dans le groupe.");
+  assert.match(panelErrorText(e(413, 'x')), /lourde/);
+  assert.match(panelErrorText(e(415, 'x')), /JPEG/);
+  assert.match(panelErrorText(e(400, 'ticket_invalid')), /expiré/);
+});
+
+test('imageCheck', () => {
+  assert.equal(imageCheck({ type: 'image/png', size: 100 }, 'icon'), null);
+  assert.match(imageCheck({ type: 'image/gif', size: 100 }, 'icon')!, /JPEG/);
+  assert.match(imageCheck({ type: 'image/jpeg', size: 2 * 1024 * 1024 + 1 }, 'icon')!, /2 Mo/);
+  assert.equal(imageCheck({ type: 'image/jpeg', size: 2 * 1024 * 1024 + 1 }, 'background'), null);
+  assert.match(imageCheck({ type: 'image/jpeg', size: 5 * 1024 * 1024 + 1 }, 'background')!, /5 Mo/);
+});
+
+test('cleanText', () => {
+  assert.equal(cleanText('  ab '), 'ab');
+  assert.equal(cleanText('   '), null);
+});
+
+test('applyPresence', () => {
+  const g = [{ members: [{ user_id: 'a', presence: null }, { user_id: 'b', presence: null }] as Member[] }];
+  const r = applyPresence(g, 'b', 'online');
+  assert.equal(r[0].members[1].presence, 'online');
+  assert.equal(r[0].members[0].presence, null);
+  assert.equal(g[0].members[1].presence, null);
+});
+
+test('canAdd', () => {
+  const sp = (n: number, admin: string, policy: string) => ({ member_count: n, group: { admin_id: admin, add_policy: policy } }) as Space;
+  assert.equal(canAdd(sp(3, 'me', 'admin_only'), 'me'), true);
+  assert.equal(canAdd(sp(3, 'x', 'admin_only'), 'me'), false);
+  assert.equal(canAdd(sp(3, 'x', 'all_members'), 'me'), true);
+  assert.equal(canAdd(sp(10, 'me', 'all_members'), 'me'), false);
+});
+
+test('addCandidates', () => {
+  const f = (user_id: string) => ({ user_id }) as Friend;
+  assert.deepEqual(addCandidates([f('a'), f('b')], [mem('a', 'x')]).map((x) => x.user_id), ['b']);
+});
+
+test('panelErrorText : validation_failed selon le champ', () => {
+  const e = new ApiError(422, 'validation_failed', [], null, false);
+  assert.equal(panelErrorText(e, '32 caractères au plus.'), '32 caractères au plus.');
+  assert.match(panelErrorText(e), /longueur/);
 });
