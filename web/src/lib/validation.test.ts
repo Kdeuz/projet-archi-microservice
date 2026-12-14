@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isEmail, length, passwordError, usernameError } from './validation.ts';
+import { avatarSizeError, isEmail, length, passwordError, usernameError } from './validation.ts';
 
 test('pseudo valide', () => {
   assert.equal(usernameError('lea.k'), null);
@@ -33,4 +33,9 @@ test('mot de passe compté en caractères Unicode', () => {
 test('isEmail : présence de @', () => {
   assert.equal(isEmail('lea@x.fr'), true);
   assert.equal(isEmail('lea.k'), false);
+});
+
+test('avatar : limite à 2 097 152 octets', () => {
+  assert.equal(avatarSizeError(2097152), null);
+  assert.equal(avatarSizeError(2097153), 'L’image dépasse 2 Mo.');
 });
