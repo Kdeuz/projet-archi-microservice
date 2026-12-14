@@ -1,14 +1,21 @@
 import { ApiError, NetworkError, type Member, type Message, type Space } from './api.ts';
 import { NETWORK_TEXT } from './friends.ts';
-import { messageErrorText } from './dm.ts';
+import { DELETED_USER, messageErrorText } from './dm.ts';
 
 const display = (m: Member) => m.nickname ?? m.username ?? '';
 
 /** Nom d'un auteur : pseudo, sinon nom de compte ; `null` : compte supprimé ; hors membres : ancien membre. */
 export function memberName(members: Member[], authorId: string | null): string {
-  if (authorId === null) return 'Compte supprimé';
+  if (authorId === null) return DELETED_USER;
   const m = members.find((x) => x.user_id === authorId);
-  return m ? display(m) || 'Compte supprimé' : 'Ancien membre';
+  return m ? display(m) || DELETED_USER : 'Ancien membre';
+}
+
+/** Ligne d'auteur : groupe (`members` non nul) → nom ; MP → « Utilisateur supprimé » si auteur nul ; sinon `null`. */
+export function authorLabel(m: Message, myId: string, members: Member[] | null): string | null {
+  if (m.author_id === myId) return null;
+  if (members) return memberName(members, m.author_id);
+  return m.author_id === null ? DELETED_USER : null;
 }
 
 /** Titre d'un groupe : son nom, sinon les noms des autres membres. */
@@ -40,9 +47,9 @@ export function groupErrorText(e: unknown): string {
 
 export const pickState = (count: number) => ({ canSubmit: count >= 1 && count <= 9, full: count >= 9 });
 
-/** Lecture due : groupe ouvert, onglet visible, V plus grand que le dernier envoi. */
-export const readDue = (isGroup: boolean, visible: boolean, v: number, lastRead: number): boolean =>
-  isGroup && visible && v > lastRead;
+/** Lecture due : onglet visible, V plus grand que le dernier envoi. */
+export const readDue = (visible: boolean, v: number, lastRead: number): boolean =>
+  visible && v > lastRead;
 
 export const typingDue = (now: number, lastSent: number): boolean => now - lastSent >= 3000;
 

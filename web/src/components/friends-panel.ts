@@ -6,6 +6,7 @@ import {
   type Block, type Friend, type FriendRequest,
 } from '../lib/api.ts';
 import { NETWORK_TEXT, actionErrorText, frameEffect, sentText, normalizeUsername, presenceLabel, requestErrorText } from '../lib/friends.ts';
+import { DELETED_USER } from '../lib/dm.ts';
 import { onFrame } from '../lib/live.ts';
 import { usernameError } from '../lib/validation.ts';
 import { sharedStyles } from '../styles/shared.ts';
@@ -151,7 +152,7 @@ export class FriendsPanel extends LitElement {
   }
 
   private name(u: string | null) {
-    return u ?? 'Compte supprimé';
+    return u ?? DELETED_USER;
   }
 
   render() {
