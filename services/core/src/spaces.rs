@@ -63,6 +63,43 @@ pub(crate) async fn require_admin(
     }
 }
 
+/// `403 permission_denied` sauf si `me` est le propriétaire du serveur `space_id`.
+pub(crate) async fn require_owner(
+    conn: &mut PgConnection,
+    space_id: Uuid,
+    me: Uuid,
+) -> Result<(), Problem> {
+    let owner: Option<Uuid> =
+        sqlx::query_scalar("SELECT owner_id FROM servers WHERE space_id = $1")
+            .bind(space_id)
+            .fetch_optional(conn)
+            .await
+            .map_err(internal)?;
+    if owner == Some(me) {
+        Ok(())
+    } else {
+        Err(Problem::new(ProblemCode::PermissionDenied))
+    }
+}
+
+/// Groupe : `require_admin` ; serveur : `require_owner`.
+pub(crate) async fn require_manager(
+    conn: &mut PgConnection,
+    space_id: Uuid,
+    me: Uuid,
+) -> Result<(), Problem> {
+    let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM spaces WHERE id = $1")
+        .bind(space_id)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(internal)?;
+    if kind.as_deref() == Some("server") {
+        require_owner(conn, space_id, me).await
+    } else {
+        require_admin(conn, space_id, me).await
+    }
+}
+
 /// `404` si l'espace n'est pas un groupe : les routes `/groups` ne servent pas un serveur.
 pub(crate) async fn require_group(conn: &mut PgConnection, space_id: Uuid) -> Result<(), Problem> {
     let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM spaces WHERE id = $1")

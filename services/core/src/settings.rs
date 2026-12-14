@@ -21,7 +21,7 @@ use crate::{
     delivery::Deliveries,
     messages::parse_body,
     spaces::{
-        check_name, lock_space, member_ids, parse_space_id, push_space_updated, require_admin,
+        check_name, lock_space, member_ids, parse_space_id, push_space_updated, require_manager,
         space_json, validation,
     },
     state::AppState,
@@ -83,7 +83,36 @@ async fn set_image(
     Ok(())
 }
 
-/// `PATCH /spaces/{space_id}` : admin seul ; seuls les champs présents changent.
+/// Libère la photo et le fond non nuls de l'espace dans l'outbox (`core.file.released`).
+pub(crate) async fn release_images(tx: &mut PgConnection, space_id: Uuid) -> Result<(), Problem> {
+    let images: Vec<Option<Uuid>> = sqlx::query_scalar(
+        "SELECT unnest(ARRAY[icon_file_id, background_file_id]) FROM spaces WHERE id = $1",
+    )
+    .bind(space_id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(internal)?;
+    for file_id in images.into_iter().flatten() {
+        common::outbox::write(
+            &mut *tx,
+            "core.file.released",
+            json!({ "file_id": file_id, "owner_id": space_id }),
+        )
+        .await
+        .map_err(internal)?;
+    }
+    Ok(())
+}
+
+async fn space_kind(tx: &mut PgConnection, space_id: Uuid) -> Result<String, Problem> {
+    sqlx::query_scalar("SELECT kind FROM spaces WHERE id = $1")
+        .bind(space_id)
+        .fetch_one(tx)
+        .await
+        .map_err(internal)
+}
+
+/// `PATCH /spaces/{space_id}` : admin du groupe ou propriétaire du serveur ; seuls les champs présents changent.
 pub async fn update_space(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -94,12 +123,16 @@ pub async fn update_space(
     let space_id = parse_space_id(&raw)?;
     let mut tx = state.pool.begin().await.map_err(internal)?;
     lock_space(&mut tx, space_id, me).await?;
-    require_admin(&mut tx, space_id, me).await?;
+    require_manager(&mut tx, space_id, me).await?;
     let body: UpdateBody = parse_body(&body)?;
+    let is_server = space_kind(&mut tx, space_id).await? == "server";
     if body.name.is_none() && body.icon_file_id.is_none() && body.background_file_id.is_none() {
         return Err(validation("body"));
     }
     if let Some(name) = body.name {
+        if name.is_none() && is_server {
+            return Err(validation("name"));
+        }
         let name = check_name(name.as_deref(), state.config.space_name_max_chars)?;
         sqlx::query("UPDATE spaces SET name = $2 WHERE id = $1")
             .bind(space_id)
@@ -157,7 +190,7 @@ pub async fn create_image_ticket(
     let space_id = parse_space_id(&raw)?;
     let mut tx = state.pool.begin().await.map_err(internal)?;
     lock_space(&mut tx, space_id, me).await?;
-    require_admin(&mut tx, space_id, me).await?;
+    require_manager(&mut tx, space_id, me).await?;
     let TicketBody { slot } = parse_body(&body)?;
     let (purpose, max_bytes) = match slot.as_str() {
         "icon" => (PURPOSE_SPACE_ICON, state.config.space_icon_max_bytes),

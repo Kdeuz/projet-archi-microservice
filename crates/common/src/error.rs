@@ -43,6 +43,8 @@ pub enum ProblemCode {
     AlreadyMember,
     SpaceFull,
     ServerLimitReached,
+    LayoutFull,
+    LayoutOutdated,
     OwnerCannotLeave,
     InviteExpired,
 }
@@ -84,6 +86,8 @@ impl ProblemCode {
             Self::AlreadyMember => "already_member",
             Self::SpaceFull => "space_full",
             Self::ServerLimitReached => "server_limit_reached",
+            Self::LayoutFull => "layout_full",
+            Self::LayoutOutdated => "layout_outdated",
             Self::OwnerCannotLeave => "owner_cannot_leave",
             Self::InviteExpired => "invite_expired",
         }
@@ -106,6 +110,8 @@ impl ProblemCode {
             | Self::AlreadyMember
             | Self::SpaceFull
             | Self::ServerLimitReached
+            | Self::LayoutFull
+            | Self::LayoutOutdated
             | Self::OwnerCannotLeave
             | Self::MessageRemoved => StatusCode::CONFLICT,
             Self::InvalidCredentials | Self::Unauthenticated => StatusCode::UNAUTHORIZED,
@@ -163,6 +169,8 @@ impl ProblemCode {
             Self::AlreadyMember => "Already member",
             Self::SpaceFull => "Space full",
             Self::ServerLimitReached => "Server limit reached",
+            Self::LayoutFull => "Layout full",
+            Self::LayoutOutdated => "Layout outdated",
             Self::OwnerCannotLeave => "Owner cannot leave",
             Self::InviteExpired => "Invite expired",
         }

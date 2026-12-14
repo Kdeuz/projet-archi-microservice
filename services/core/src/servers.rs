@@ -1,12 +1,15 @@
 //! Serveurs : création et organisation des salons (AD-46, AD-47). Un non-membre reçoit `404`
 //! avant tout autre contrôle (INV-2).
 
+use std::collections::{HashMap, HashSet};
+
 use axum::{
     Json, Router,
+    body::Bytes,
     extract::{Path, State},
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, patch, post},
 };
 use common::{ApiJson, AuthUser, Problem, ProblemCode};
 use serde::Deserialize;
@@ -17,8 +20,11 @@ use uuid::Uuid;
 use crate::{
     conversations::{internal, not_found},
     delivery::Deliveries,
+    messages::parse_body,
     profiles,
-    spaces::{check_name, parse_space_id, space_json, validation},
+    spaces::{
+        check_name, lock_space, member_ids, parse_space_id, require_owner, space_json, validation,
+    },
     state::AppState,
 };
 
@@ -28,7 +34,21 @@ pub const DEFAULT_CHANNEL_NAME: &str = "général";
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/servers", post(create_server))
-        .route("/servers/{space_id}/channels", get(list_channels))
+        .route("/servers/{space_id}", axum::routing::delete(remove_server))
+        .route(
+            "/servers/{space_id}/channels",
+            get(list_channels).post(create_channel),
+        )
+        .route(
+            "/servers/{space_id}/channels/{conversation_id}",
+            patch(rename_channel).delete(remove_channel),
+        )
+        .route("/servers/{space_id}/categories", post(create_category))
+        .route(
+            "/servers/{space_id}/categories/{category_id}",
+            patch(rename_category).delete(remove_category),
+        )
+        .route("/servers/{space_id}/layout", axum::routing::put(put_layout))
 }
 
 #[derive(Deserialize)]
@@ -191,4 +211,450 @@ async fn list_channels(
         })
         .collect();
     Ok(Json(json!({ "layout": layout, "channels": channels })))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Organisation du serveur (AD-47) : propriétaire seul, sous `spaces` `FOR UPDATE` (AD-39).
+// ---------------------------------------------------------------------------------------------
+
+/// Transaction ouverte, espace verrouillé, appelant membre (`404`), serveur (`404`), propriétaire
+/// (`403`).
+async fn owner_tx(
+    state: &AppState,
+    raw: &str,
+    me: Uuid,
+) -> Result<(sqlx::Transaction<'static, sqlx::Postgres>, Uuid), Problem> {
+    let space_id = parse_space_id(raw)?;
+    let mut tx = state.pool.begin().await.map_err(internal)?;
+    lock_space(&mut tx, space_id, me).await?;
+    let server: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM servers WHERE space_id = $1)")
+            .bind(space_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(internal)?;
+    if !server {
+        return Err(not_found());
+    }
+    require_owner(&mut tx, space_id, me).await?;
+    Ok((tx, space_id))
+}
+
+/// Nom de catégorie ou de salon : sans caractère de contrôle, rogné, de 1 à N valeurs scalaires.
+fn check_layout_name(name: &str, max: usize) -> Result<String, Problem> {
+    if name.chars().any(char::is_control) {
+        return Err(validation("name"));
+    }
+    check_name(Some(name), max)?.ok_or_else(|| validation("name"))
+}
+
+fn path_id(raw: &str) -> Result<Uuid, Problem> {
+    raw.parse().map_err(|_| not_found())
+}
+
+/// Relit l'organisation et les membres, commite, puis livre `server.layout.updated`.
+async fn commit_layout(
+    state: &AppState,
+    mut tx: sqlx::Transaction<'static, sqlx::Postgres>,
+    space_id: Uuid,
+) -> Result<Value, Problem> {
+    let layout = layout_json(&mut tx, space_id).await?;
+    let users = member_ids(&mut tx, space_id).await?;
+    tx.commit().await.map_err(internal)?;
+    let mut deliveries = Deliveries::default();
+    for user in users {
+        deliveries.push(user, "server.layout.updated", json!({ "layout": layout }));
+    }
+    deliveries.publish(&state.nats).await;
+    Ok(layout)
+}
+
+/// L'élément de `layout[list]` dont `key` vaut `id`.
+fn pick(layout: &Value, list: &str, key: &str, id: Uuid) -> Result<Value, Problem> {
+    let wanted = json!(id);
+    layout[list]
+        .as_array()
+        .and_then(|items| items.iter().find(|i| i[key] == wanted))
+        .cloned()
+        .ok_or_else(|| Problem::internal("élément d'organisation introuvable"))
+}
+
+async fn category_exists(
+    tx: &mut PgConnection,
+    space_id: Uuid,
+    category_id: Uuid,
+) -> Result<bool, Problem> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM categories WHERE id = $1 AND space_id = $2)")
+        .bind(category_id)
+        .bind(space_id)
+        .fetch_one(tx)
+        .await
+        .map_err(internal)
+}
+
+/// Catégorie du salon ; `404` si le salon n'est pas dans ce serveur.
+async fn channel_category(
+    tx: &mut PgConnection,
+    space_id: Uuid,
+    conversation_id: Uuid,
+) -> Result<Option<Uuid>, Problem> {
+    let row: Option<Option<Uuid>> = sqlx::query_scalar(
+        "SELECT ch.category_id FROM channels ch JOIN conversations c ON c.id = ch.conversation_id \
+         WHERE c.id = $1 AND c.space_id = $2",
+    )
+    .bind(conversation_id)
+    .bind(space_id)
+    .fetch_optional(tx)
+    .await
+    .map_err(internal)?;
+    row.ok_or_else(not_found)
+}
+
+async fn compact_categories(tx: &mut PgConnection, space_id: Uuid) -> Result<(), Problem> {
+    sqlx::query(
+        "UPDATE categories SET position = r.n::int FROM (SELECT id, \
+         ROW_NUMBER() OVER (ORDER BY position, id) - 1 AS n FROM categories WHERE space_id = $1) r \
+         WHERE categories.id = r.id",
+    )
+    .bind(space_id)
+    .execute(tx)
+    .await
+    .map_err(internal)?;
+    Ok(())
+}
+
+async fn compact_channels(
+    tx: &mut PgConnection,
+    space_id: Uuid,
+    category_id: Option<Uuid>,
+) -> Result<(), Problem> {
+    sqlx::query(
+        "UPDATE channels SET position = r.n::int FROM (SELECT ch.conversation_id, \
+         ROW_NUMBER() OVER (ORDER BY ch.position, ch.conversation_id) - 1 AS n \
+         FROM channels ch JOIN conversations c ON c.id = ch.conversation_id \
+         WHERE c.space_id = $1 AND ch.category_id IS NOT DISTINCT FROM $2) r \
+         WHERE channels.conversation_id = r.conversation_id",
+    )
+    .bind(space_id)
+    .bind(category_id)
+    .execute(tx)
+    .await
+    .map_err(internal)?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct NameBody {
+    name: String,
+}
+
+/// `POST /servers/{id}/categories`.
+async fn create_category(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(raw): Path<String>,
+    body: Bytes,
+) -> Result<Response, Problem> {
+    let (mut tx, space_id) = owner_tx(&state, &raw, auth.user_id).await?;
+    let NameBody { name } = parse_body(&body)?;
+    let name = check_layout_name(&name, state.config.layout_name_max_chars)?;
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM categories WHERE space_id = $1")
+        .bind(space_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(internal)?;
+    if count >= state.config.server_max_categories as i64 {
+        return Err(Problem::new(ProblemCode::LayoutFull));
+    }
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO categories (id, space_id, name, position) VALUES ($1, $2, $3, \
+         (SELECT COALESCE(max(position) + 1, 0) FROM categories WHERE space_id = $2))",
+    )
+    .bind(id)
+    .bind(space_id)
+    .bind(&name)
+    .execute(&mut *tx)
+    .await
+    .map_err(internal)?;
+    let layout = commit_layout(&state, tx, space_id).await?;
+    let category = pick(&layout, "categories", "category_id", id)?;
+    Ok((StatusCode::CREATED, Json(category)).into_response())
+}
+
+/// `PATCH /servers/{id}/categories/{category_id}`.
+async fn rename_category(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((raw, category)): Path<(String, String)>,
+    body: Bytes,
+) -> Result<Json<Value>, Problem> {
+    let (mut tx, space_id) = owner_tx(&state, &raw, auth.user_id).await?;
+    let NameBody { name } = parse_body(&body)?;
+    let name = check_layout_name(&name, state.config.layout_name_max_chars)?;
+    let id = path_id(&category)?;
+    if !category_exists(&mut tx, space_id, id).await? {
+        return Err(not_found());
+    }
+    sqlx::query("UPDATE categories SET name = $2 WHERE id = $1")
+        .bind(id)
+        .bind(&name)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    let layout = commit_layout(&state, tx, space_id).await?;
+    Ok(Json(pick(&layout, "categories", "category_id", id)?))
+}
+
+/// `DELETE /servers/{id}/categories/{category_id}` : ses salons passent en fin de liste hors
+/// catégorie, dans leur ordre.
+async fn remove_category(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((raw, category)): Path<(String, String)>,
+) -> Result<StatusCode, Problem> {
+    let (mut tx, space_id) = owner_tx(&state, &raw, auth.user_id).await?;
+    let id = path_id(&category)?;
+    if !category_exists(&mut tx, space_id, id).await? {
+        return Err(not_found());
+    }
+    let base: i32 = sqlx::query_scalar(
+        "SELECT COALESCE(max(ch.position) + 1, 0) FROM channels ch \
+         JOIN conversations c ON c.id = ch.conversation_id \
+         WHERE c.space_id = $1 AND ch.category_id IS NULL",
+    )
+    .bind(space_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(internal)?;
+    sqlx::query(
+        "UPDATE channels SET category_id = NULL, position = $2 + r.n::int FROM (SELECT \
+         conversation_id, ROW_NUMBER() OVER (ORDER BY position, conversation_id) - 1 AS n \
+         FROM channels WHERE category_id = $1) r WHERE channels.conversation_id = r.conversation_id",
+    )
+    .bind(id)
+    .bind(base)
+    .execute(&mut *tx)
+    .await
+    .map_err(internal)?;
+    sqlx::query("DELETE FROM categories WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    compact_categories(&mut tx, space_id).await?;
+    commit_layout(&state, tx, space_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct ChannelBody {
+    name: String,
+    #[serde(default)]
+    category_id: Option<Uuid>,
+}
+
+/// `POST /servers/{id}/channels`.
+async fn create_channel(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(raw): Path<String>,
+    body: Bytes,
+) -> Result<Response, Problem> {
+    let (mut tx, space_id) = owner_tx(&state, &raw, auth.user_id).await?;
+    let ChannelBody { name, category_id } = parse_body(&body)?;
+    let name = check_layout_name(&name, state.config.layout_name_max_chars)?;
+    if let Some(category) = category_id
+        && !category_exists(&mut tx, space_id, category).await?
+    {
+        return Err(validation("category_id"));
+    }
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM conversations WHERE space_id = $1 AND kind = 'channel'",
+    )
+    .bind(space_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(internal)?;
+    if count >= state.config.server_max_channels as i64 {
+        return Err(Problem::new(ProblemCode::LayoutFull));
+    }
+    let id = Uuid::now_v7();
+    sqlx::query("INSERT INTO conversations (id, kind, space_id) VALUES ($1, 'channel', $2)")
+        .bind(id)
+        .bind(space_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    sqlx::query(
+        "INSERT INTO channels (conversation_id, category_id, name, position) VALUES ($1, $2, $3, \
+         (SELECT COALESCE(max(ch.position) + 1, 0) FROM channels ch \
+          JOIN conversations c ON c.id = ch.conversation_id \
+          WHERE c.space_id = $4 AND ch.category_id IS NOT DISTINCT FROM $2))",
+    )
+    .bind(id)
+    .bind(category_id)
+    .bind(&name)
+    .bind(space_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(internal)?;
+    let layout = commit_layout(&state, tx, space_id).await?;
+    let channel = pick(&layout, "channels", "conversation_id", id)?;
+    Ok((StatusCode::CREATED, Json(channel)).into_response())
+}
+
+/// `PATCH /servers/{id}/channels/{conversation_id}`.
+async fn rename_channel(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((raw, channel)): Path<(String, String)>,
+    body: Bytes,
+) -> Result<Json<Value>, Problem> {
+    let (mut tx, space_id) = owner_tx(&state, &raw, auth.user_id).await?;
+    let NameBody { name } = parse_body(&body)?;
+    let name = check_layout_name(&name, state.config.layout_name_max_chars)?;
+    let id = path_id(&channel)?;
+    channel_category(&mut tx, space_id, id).await?;
+    sqlx::query("UPDATE channels SET name = $2 WHERE conversation_id = $1")
+        .bind(id)
+        .bind(&name)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    let layout = commit_layout(&state, tx, space_id).await?;
+    Ok(Json(pick(&layout, "channels", "conversation_id", id)?))
+}
+
+/// `DELETE /servers/{id}/channels/{conversation_id}` : conversation, messages et positions de
+/// lecture partent par cascade ; le dernier salon peut partir.
+async fn remove_channel(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((raw, channel)): Path<(String, String)>,
+) -> Result<StatusCode, Problem> {
+    let (mut tx, space_id) = owner_tx(&state, &raw, auth.user_id).await?;
+    let id = path_id(&channel)?;
+    let category = channel_category(&mut tx, space_id, id).await?;
+    sqlx::query("DELETE FROM conversations WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    compact_channels(&mut tx, space_id, category).await?;
+    commit_layout(&state, tx, space_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct LayoutChannel {
+    conversation_id: Uuid,
+    #[serde(default)]
+    category_id: Option<Uuid>,
+}
+
+#[derive(Deserialize)]
+struct LayoutBody {
+    categories: Vec<Uuid>,
+    channels: Vec<LayoutChannel>,
+}
+
+fn same_set(mut current: Vec<Uuid>, mut given: Vec<Uuid>) -> bool {
+    current.sort();
+    given.sort();
+    current == given
+}
+
+/// `PUT /servers/{id}/layout` : permutation exacte des catégories et des salons courants, sinon
+/// `409 layout_outdated` sans écriture.
+async fn put_layout(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(raw): Path<String>,
+    body: Bytes,
+) -> Result<Json<Value>, Problem> {
+    let (mut tx, space_id) = owner_tx(&state, &raw, auth.user_id).await?;
+    let body: LayoutBody = parse_body(&body)?;
+    let categories: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM categories WHERE space_id = $1")
+        .bind(space_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(internal)?;
+    let channels: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT ch.conversation_id FROM channels ch JOIN conversations c \
+         ON c.id = ch.conversation_id WHERE c.space_id = $1",
+    )
+    .bind(space_id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(internal)?;
+    let known: HashSet<Uuid> = body.categories.iter().copied().collect();
+    let stale = !same_set(categories, body.categories.clone())
+        || !same_set(
+            channels,
+            body.channels.iter().map(|c| c.conversation_id).collect(),
+        )
+        || body
+            .channels
+            .iter()
+            .any(|c| c.category_id.is_some_and(|id| !known.contains(&id)));
+    if stale {
+        return Err(Problem::new(ProblemCode::LayoutOutdated));
+    }
+    for (index, id) in body.categories.iter().enumerate() {
+        sqlx::query("UPDATE categories SET position = $2 WHERE id = $1")
+            .bind(id)
+            .bind(index as i32)
+            .execute(&mut *tx)
+            .await
+            .map_err(internal)?;
+    }
+    let mut next: HashMap<Option<Uuid>, i32> = HashMap::new();
+    for channel in &body.channels {
+        let slot = next.entry(channel.category_id).or_insert(0);
+        sqlx::query(
+            "UPDATE channels SET category_id = $2, position = $3 WHERE conversation_id = $1",
+        )
+        .bind(channel.conversation_id)
+        .bind(channel.category_id)
+        .bind(*slot)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+        *slot += 1;
+    }
+    Ok(Json(commit_layout(&state, tx, space_id).await?))
+}
+
+/// Supprime le serveur et, par cascade, tout ce qui le cite. Les images partent dans l'outbox.
+/// Rend les anciens membres, à prévenir après le commit. Aucune écriture d'audit (AD-42).
+pub(crate) async fn delete_server(
+    tx: &mut PgConnection,
+    space_id: Uuid,
+) -> Result<Vec<Uuid>, Problem> {
+    let users = member_ids(&mut *tx, space_id).await?;
+    crate::settings::release_images(&mut *tx, space_id).await?;
+    sqlx::query("DELETE FROM spaces WHERE id = $1")
+        .bind(space_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    Ok(users)
+}
+
+/// `DELETE /servers/{space_id}`.
+async fn remove_server(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(raw): Path<String>,
+) -> Result<StatusCode, Problem> {
+    let (mut tx, space_id) = owner_tx(&state, &raw, auth.user_id).await?;
+    let users = delete_server(&mut tx, space_id).await?;
+    tx.commit().await.map_err(internal)?;
+    let mut deliveries = Deliveries::default();
+    for user in users {
+        deliveries.push(user, "space.removed", json!({ "space_id": space_id }));
+    }
+    deliveries.publish(&state.nats).await;
+    Ok(StatusCode::NO_CONTENT)
 }
