@@ -1,15 +1,24 @@
 import { LitElement, css, html, nothing, type PropertyValues } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import {
-  ApiError, NetworkError, changes, deleteMessage, editMessage, messagesPage, sendMessage, type Message,
+  ApiError, NetworkError, changes, deleteMessage, editMessage, markRead, messagesPage, removeMessage, sendMessage,
+  type Member, type Message, type ReadMarker, type Space,
 } from '../lib/api.ts';
+import { activeTypers, bumpMarker, memberName, readDue, seenBy, typingDue, typingText } from '../lib/group.ts';
 import { merge, messageErrorText, seqAction } from '../lib/dm.ts';
 import { NETWORK_TEXT } from '../lib/friends.ts';
-import { onFrame } from '../lib/live.ts';
+import { onFrame, sendFrame } from '../lib/live.ts';
 import { sharedStyles } from '../styles/shared.ts';
 
 const PAGE = 50;
 const POLL_MS = 60_000;
+const TYPING_SHOW_MS = 5000;
+
+export interface GroupInfo {
+  space: Space;
+  members: Member[];
+  markers: ReadMarker[];
+}
 
 /** Un MP ouvert : historique, envoi, édition, suppression, trames et rattrapage. */
 @customElement('dm-view')
@@ -26,6 +35,9 @@ export class DmView extends LitElement {
       .msg.mine { align-self: flex-end; }
       .content { white-space: pre-wrap; overflow-wrap: anywhere; }
       .content.gone { font-style: italic; color: var(--muted); }
+      .author { font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 2px; }
+      .seen { font-size: 12px; color: var(--muted); margin-top: 2px; }
+      .typing { font-size: 13px; color: var(--muted); min-height: 18px; margin-top: var(--s2); }
       .meta { color: var(--muted); font-size: 12px; }
       .actions { display: flex; gap: var(--s2); margin-top: 4px; }
       form { display: flex; gap: var(--s2); margin-top: var(--s3); align-items: flex-end; }
@@ -37,6 +49,7 @@ export class DmView extends LitElement {
   @property() conversationId = '';
   @property() peerName = '';
   @property() myId = '';
+  @property({ attribute: false }) group: GroupInfo | null = null;
 
   @state() private messages: Message[] = [];
   @state() private hasMore = false;
@@ -46,6 +59,10 @@ export class DmView extends LitElement {
   @state() private text = '';
   @state() private sending = false;
 
+  private markers = new Map<string, number>();
+  private typers = new Map<string, number>();
+  private lastTypingSent = 0;
+  private lastRead = 0;
   private v = 0;
   private key: string | null = null;
   private lastId = '';
@@ -56,6 +73,24 @@ export class DmView extends LitElement {
     super.connectedCallback();
     this.off = onFrame((f) => {
       if (f.type === 'presence.self') return void this.catchUp();
+      if (this.group && f.data.conversation_id === this.conversationId) {
+        if (f.type === 'read_marker.updated') {
+          this.bump(f.data.user_id as string, f.data.last_read_seq as number);
+          return;
+        }
+        if (f.type === 'typing.started') {
+          const u = f.data.user_id as string;
+          if (u === this.myId) return;
+          this.typers.set(u, Date.now() + TYPING_SHOW_MS);
+          setTimeout(() => this.requestUpdate(), TYPING_SHOW_MS + 50);
+          this.requestUpdate();
+          return;
+        }
+        if (f.type === 'message.created') {
+          const a = (f.data.message as Message).author_id;
+          if (a && this.typers.delete(a)) this.requestUpdate();
+        }
+      }
       if (f.type !== 'message.created' && f.type !== 'message.updated') return;
       if (f.data.conversation_id !== this.conversationId) return;
       const s = f.data.seq as number;
@@ -69,6 +104,7 @@ export class DmView extends LitElement {
       }
     });
     addEventListener('focus', this.catchUp);
+    addEventListener('focus', this.read);
     this.timer = setInterval(this.catchUp, POLL_MS);
   }
 
@@ -76,6 +112,7 @@ export class DmView extends LitElement {
     super.disconnectedCallback();
     this.off?.();
     removeEventListener('focus', this.catchUp);
+    removeEventListener('focus', this.read);
     clearInterval(this.timer);
   }
 
@@ -86,11 +123,36 @@ export class DmView extends LitElement {
       this.key = null;
       this.text = '';
       this.error = '';
+      this.markers = new Map();
+      this.typers = new Map();
+      this.lastTypingSent = 0;
+      this.lastRead = 0;
       void this.loadLast();
+    }
+    if ((changed.has('group') || changed.has('conversationId')) && this.group) {
+      for (const m of this.group.markers) this.bump(m.user_id, m.last_read_seq, false);
     }
   }
 
+  private bump(user: string, seq: number, render = true) {
+    if (bumpMarker(this.markers, user, seq) && render) this.requestUpdate();
+  }
+
+  /** Marque lu jusqu'à V : groupe ouvert, onglet visible, V plus grand que le dernier envoi. */
+  private read = () => {
+    if (!this.conversationId) return;
+    const v = this.v;
+    if (!readDue(!!this.group, document.visibilityState === 'visible', v, this.lastRead)) return;
+    const prev = this.lastRead;
+    const id = this.conversationId;
+    this.lastRead = v;
+    markRead(id, v).catch(() => {
+      if (id === this.conversationId && this.lastRead === v) this.lastRead = prev;
+    });
+  };
+
   protected updated() {
+    this.read();
     const last = this.messages.at(-1)?.id ?? '';
     if (last !== this.lastId) {
       this.lastId = last;
@@ -201,6 +263,26 @@ export class DmView extends LitElement {
     });
   }
 
+  private retire(m: Message) {
+    if (!confirm("Retirer ce message pour tout le groupe ?")) return;
+    void this.run(async () => {
+      await removeMessage(this.conversationId, m.id);
+      return { ...m, state: 'removed', content: null, last_change_seq: m.last_change_seq + 1 } as Message;
+    });
+  }
+
+  private typed() {
+    if (!this.group) return;
+    const now = Date.now();
+    if (!typingDue(now, this.lastTypingSent)) return;
+    this.lastTypingSent = now;
+    sendFrame('typing', { conversation_id: this.conversationId });
+  }
+
+  private typingNames(): string[] {
+    return activeTypers(this.typers, Date.now()).map((u) => memberName(this.group?.members ?? [], u));
+  }
+
   private onKey(e: KeyboardEvent) {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
@@ -209,16 +291,25 @@ export class DmView extends LitElement {
   }
 
   private row(m: Message) {
-    const gone = m.state === 'deleted';
+    const removed = m.state === 'removed';
+    const gone = m.state === 'deleted' || removed;
     const mine = m.author_id === this.myId;
+    const g = this.group;
+    const seen = g ? seenBy(this.markers, m) : 0;
+    const label = removed ? "Message retiré par l'admin" : 'Message supprimé';
     return html`<div class="msg ${mine ? 'mine' : ''}">
-      <div class="content ${gone ? 'gone' : ''}">${gone ? 'Message supprimé' : m.content}${m.state === 'edited' ? html` <span class="meta">(modifié)</span>` : nothing}</div>
+      ${g && !mine ? html`<div class="author">${memberName(g.members, m.author_id)}</div>` : nothing}
+      <div class="content ${gone ? 'gone' : ''}">${gone ? label : m.content}${m.state === 'edited' ? html` <span class="meta">(modifié)</span>` : nothing}</div>
       ${mine && !gone
         ? html`<div class="actions">
             <button class="btn ghost small" @click=${() => this.edit(m)}>Modifier</button>
             <button class="btn ghost small" @click=${() => this.erase(m)}>Supprimer</button>
           </div>`
         : nothing}
+      ${g && g.space.group?.admin_id === this.myId && !mine && !gone
+        ? html`<div class="actions"><button class="btn ghost small" @click=${() => this.retire(m)}>Retirer</button></div>`
+        : nothing}
+      ${seen > 0 ? html`<div class="seen">Vu par ${seen}</div>` : nothing}
     </div>`;
   }
 
@@ -238,9 +329,10 @@ export class DmView extends LitElement {
         ${this.messages.map((m) => this.row(m))}
       </div>
       ${this.error ? html`<div class="alert err" role="alert" style="margin:8px 0 0">${this.error}</div>` : nothing}
+      ${this.group ? html`<div class="typing" role="status">${typingText(this.typingNames())}</div>` : nothing}
       <form @submit=${(e: Event) => { e.preventDefault(); void this.send(); }}>
         <textarea aria-label="Ton message" rows="1" .value=${this.text}
-          @input=${(e: Event) => { this.text = (e.target as HTMLTextAreaElement).value; this.key = null; }}
+          @input=${(e: Event) => { this.text = (e.target as HTMLTextAreaElement).value; this.key = null; this.typed(); }}
           @keydown=${this.onKey}></textarea>
         <button class="btn" ?disabled=${this.sending || !this.text.trim()}>Envoyer</button>
       </form>

@@ -178,3 +178,25 @@ test('client MP : URL, méthode, corps et en-tête', async () => {
   assert.equal(seen[8].url, '/api/core/clock');
   assert.deepEqual(row(9), ['POST', '/api/core/latency-samples', '{"samples":[{"message_id":"m","latency_ms":5}]}']);
 });
+
+import { createGroup, markRead, removeMessage, spaceMembers, spaces } from './api.ts';
+
+test('appels des groupes : URL, méthode, corps', async () => {
+  const seen: { url: string; method?: string; body?: unknown }[] = [];
+  setFetch(async (url, init) => {
+    seen.push({ url: String(url), method: init?.method, body: init?.body });
+    return new Response(null, { status: 204 });
+  });
+  await createGroup(['u1', 'u2'], null);
+  await spaces();
+  await spaceMembers('s/1');
+  await markRead('c1', 7);
+  await removeMessage('c1', 'm1');
+  assert.deepEqual(seen, [
+    { url: '/api/core/groups', method: 'POST', body: JSON.stringify({ member_ids: ['u1', 'u2'], name: null }) },
+    { url: '/api/core/spaces', method: 'GET', body: undefined },
+    { url: '/api/core/spaces/s%2F1/members', method: 'GET', body: undefined },
+    { url: '/api/core/conversations/c1/read-marker', method: 'PUT', body: JSON.stringify({ seq: 7 }) },
+    { url: '/api/core/conversations/c1/messages/m1/removal', method: 'POST', body: undefined },
+  ]);
+});
