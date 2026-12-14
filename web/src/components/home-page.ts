@@ -10,6 +10,7 @@ import { startProbe } from '../lib/probe.ts';
 import './friends-panel.ts';
 import './dm-view.ts';
 import './group-form.ts';
+import './user-avatar.ts';
 
 /** Accueil connecté : trois colonnes, une seule sous 700 px. */
 @customElement('home-page')
@@ -24,7 +25,6 @@ export class HomePage extends LitElement {
       .side { background: #202225; padding: var(--s4); display: flex; flex-direction: column; }
       .side img { height: 28px; width: auto; align-self: flex-start; margin-bottom: var(--s4); }
       .me { margin-top: auto; display: flex; align-items: center; gap: 10px; background: #18191c; border-radius: var(--r-md); padding: var(--s2); }
-      .av { width: 36px; height: 36px; border-radius: 9999px; background: var(--accent); display: grid; place-items: center; font-weight: 700; }
       .name { font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; }
       .feed { display: flex; flex-direction: column; align-items: center; padding: var(--s5); color: var(--muted); overflow-y: auto; }
       .feed h2 { color: var(--text); margin: 0 0 6px; }
@@ -39,6 +39,7 @@ export class HomePage extends LitElement {
 
   @property() username = '';
   @property() userId = '';
+  @property({ attribute: false }) avatarFileId: string | null = null;
   @state() private dms: Conversation[] = [];
   @state() private convs: Conversation[] = [];
   @state() private groups: { space: Space; members: Member[] }[] = [];
@@ -176,7 +177,7 @@ export class HomePage extends LitElement {
         ${this.dms.length === 0
           ? html`<p class="hint">Aucune conversation.</p>`
           : this.dms.map((c) => html`<button class="dm" @click=${() => { this.creating = false; this.open = { conversationId: c.conversation_id, peerName: c.peer?.username ?? DELETED_USER }; }}>
-              <span>${c.peer?.username ?? DELETED_USER}</span><small>${previewText(c.last_message)}</small></button>`)}
+              <span style="display:flex;align-items:center;gap:var(--s2)"><user-avatar .fileId=${c.peer?.avatar_file_id ?? null} .size=${28}></user-avatar>${c.peer?.username ?? DELETED_USER}</span><small>${previewText(c.last_message)}</small></button>`)}
         <strong style="margin-top:var(--s4)">Groupes</strong>
         ${this.groups.length === 0
           ? html`<p class="hint">Aucun groupe.</p>`
@@ -184,7 +185,7 @@ export class HomePage extends LitElement {
               <span>${groupTitle(g.space, g.members, this.userId)}</span><small>${previewText(this.convs.find((c) => c.conversation_id === g.space.conversation_id)?.last_message ?? null)}</small></button>`)}
         <button class="link" style="align-self:flex-start;margin-top:var(--s2)" @click=${() => { this.open = null; this.creating = true; }}>Nouveau groupe</button>
         <div class="me">
-          <div class="av" aria-hidden="true">${this.username.charAt(0).toUpperCase()}</div>
+          <user-avatar .fileId=${this.avatarFileId} .size=${36}></user-avatar>
           <div class="name">${this.username}</div>
           <a class="link out" href="/settings" @click=${this.settings}>Mon compte</a>
           <button class="link out" ?disabled=${this.leaving} @click=${this.out}>

@@ -15,10 +15,12 @@ pub mod exports;
 pub mod friends;
 pub mod members;
 pub mod messages;
+pub mod moderation;
 pub mod pairs;
 pub mod presence;
 pub mod probe;
 pub mod profiles;
+pub mod servers;
 pub mod settings;
 pub mod signals;
 pub mod spaces;
@@ -43,6 +45,7 @@ pub fn router(state: AppState) -> Router {
         .merge(members::routes())
         .merge(messages::routes())
         .merge(probe::routes())
+        .merge(servers::routes())
         .merge(signals::routes())
         .merge(spaces::routes())
         .fallback(|| async { Problem::new(ProblemCode::NotFound) })

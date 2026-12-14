@@ -63,6 +63,20 @@ pub(crate) async fn require_admin(
     }
 }
 
+/// `404` si l'espace n'est pas un groupe : les routes `/groups` ne servent pas un serveur.
+pub(crate) async fn require_group(conn: &mut PgConnection, space_id: Uuid) -> Result<(), Problem> {
+    let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM spaces WHERE id = $1")
+        .bind(space_id)
+        .fetch_optional(conn)
+        .await
+        .map_err(internal)?;
+    if kind.as_deref() == Some("group") {
+        Ok(())
+    } else {
+        Err(not_found())
+    }
+}
+
 /// Les espaces `ids`, au format `space`, dans l'ordre de création (`spaces.id`, UUIDv7).
 pub(crate) async fn space_json(
     conn: &mut PgConnection,
@@ -70,10 +84,11 @@ pub(crate) async fn space_json(
 ) -> Result<Vec<Value>, Problem> {
     let rows = sqlx::query(
         "SELECT s.id, s.kind, s.name, s.icon_file_id, s.background_file_id, \
-                c.id AS conversation_id, g.admin_id, g.add_policy, \
+                c.id AS conversation_id, g.admin_id, g.add_policy, sv.owner_id, \
                 (SELECT count(*) FROM members m WHERE m.space_id = s.id) AS member_count \
-         FROM spaces s JOIN groups g ON g.space_id = s.id \
-         JOIN conversations c ON c.space_id = s.id \
+         FROM spaces s LEFT JOIN groups g ON g.space_id = s.id \
+         LEFT JOIN servers sv ON sv.space_id = s.id \
+         LEFT JOIN conversations c ON c.space_id = s.id AND c.kind = 'group' \
          WHERE s.id = ANY($1) ORDER BY s.id",
     )
     .bind(ids)
@@ -83,19 +98,24 @@ pub(crate) async fn space_json(
     Ok(rows
         .iter()
         .map(|r| {
-            json!({
+            let mut space = json!({
                 "space_id": r.get::<Uuid, _>("id"),
                 "kind": r.get::<String, _>("kind"),
                 "name": r.get::<Option<String>, _>("name"),
                 "icon_file_id": r.get::<Option<Uuid>, _>("icon_file_id"),
                 "background_file_id": r.get::<Option<Uuid>, _>("background_file_id"),
-                "conversation_id": r.get::<Uuid, _>("conversation_id"),
+                "conversation_id": r.get::<Option<Uuid>, _>("conversation_id"),
                 "member_count": r.get::<i64, _>("member_count"),
-                "group": {
-                    "admin_id": r.get::<Uuid, _>("admin_id"),
-                    "add_policy": r.get::<String, _>("add_policy"),
-                },
-            })
+            });
+            if let Some(owner_id) = r.get::<Option<Uuid>, _>("owner_id") {
+                space["server"] = json!({ "owner_id": owner_id });
+            } else {
+                space["group"] = json!({
+                    "admin_id": r.get::<Option<Uuid>, _>("admin_id"),
+                    "add_policy": r.get::<Option<String>, _>("add_policy"),
+                });
+            }
+            space
         })
         .collect())
 }
@@ -317,6 +337,7 @@ async fn update_group(
     let space_id = parse_space_id(&raw)?;
     let mut tx = state.pool.begin().await.map_err(internal)?;
     lock_space(&mut tx, space_id, me).await?;
+    require_group(&mut tx, space_id).await?;
     require_admin(&mut tx, space_id, me).await?;
     let PolicyBody { add_policy } = parse_body(&body)?;
     if !matches!(add_policy.as_str(), "admin_only" | "all_members") {
@@ -357,6 +378,7 @@ async fn transfer_admin(
     let space_id = parse_space_id(&raw)?;
     let mut tx = state.pool.begin().await.map_err(internal)?;
     lock_space(&mut tx, space_id, me).await?;
+    require_group(&mut tx, space_id).await?;
     require_admin(&mut tx, space_id, me).await?;
     let AdminBody { user_id: target } = parse_body(&body)?;
     let is_member: bool = sqlx::query_scalar(

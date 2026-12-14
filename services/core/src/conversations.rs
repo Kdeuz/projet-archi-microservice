@@ -37,6 +37,8 @@ pub enum Scope {
     Dm { other: Option<Uuid> },
     /// Conversation d'un groupe : l'accès est l'appartenance à l'espace.
     Group { space_id: Uuid },
+    /// Salon d'un serveur : l'accès est l'appartenance au serveur.
+    Channel { space_id: Uuid },
 }
 
 /// Participation de `me` à une conversation. Toute route de conversation commence par là.
@@ -57,7 +59,7 @@ impl Access {
     /// Comme `load`, pour un identifiant déjà lu (signaux reçus de NATS).
     pub async fn of(pool: &PgPool, conversation_id: Uuid, me: Uuid) -> Result<Self, Problem> {
         let row = sqlx::query(
-            "SELECT c.space_id, d.user_low, d.user_high FROM conversations c \
+            "SELECT c.space_id, c.kind, d.user_low, d.user_high FROM conversations c \
              LEFT JOIN dm_pairs d ON d.conversation_id = c.id WHERE c.id = $1",
         )
         .bind(conversation_id)
@@ -70,7 +72,11 @@ impl Access {
             if !is_member(pool, space_id, me).await? {
                 return Err(not_found());
             }
-            Scope::Group { space_id }
+            if row.get::<String, _>("kind") == "channel" {
+                Scope::Channel { space_id }
+            } else {
+                Scope::Group { space_id }
+            }
         } else {
             let (low, high): (Option<Uuid>, Option<Uuid>) =
                 (row.get("user_low"), row.get("user_high"));
@@ -94,7 +100,7 @@ impl Access {
     pub fn other(&self) -> Option<Uuid> {
         match self.scope {
             Scope::Dm { other } => other,
-            Scope::Group { .. } => None,
+            Scope::Group { .. } | Scope::Channel { .. } => None,
         }
     }
 
@@ -105,7 +111,7 @@ impl Access {
 
     pub fn space_id(&self) -> Option<Uuid> {
         match self.scope {
-            Scope::Group { space_id } => Some(space_id),
+            Scope::Group { space_id } | Scope::Channel { space_id } => Some(space_id),
             Scope::Dm { .. } => None,
         }
     }
@@ -127,7 +133,7 @@ pub(crate) async fn recipients(
 ) -> Result<Vec<Uuid>, Problem> {
     match access.scope {
         Scope::Dm { other } => Ok(std::iter::once(access.me).chain(other).collect()),
-        Scope::Group { space_id } => {
+        Scope::Group { space_id } | Scope::Channel { space_id } => {
             sqlx::query_scalar("SELECT user_id FROM members WHERE space_id = $1 ORDER BY user_id")
                 .bind(space_id)
                 .fetch_all(conn)

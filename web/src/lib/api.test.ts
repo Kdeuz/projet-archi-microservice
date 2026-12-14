@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import {
   ApiError,
   NetworkError,
+  avatarTicket,
+  avatarUrl,
+  changeUsername,
+  uploadFile,
   addMember, excludeMember, imageTicket, leaveSpace, setAddPolicy, setNickname, spaceImageUrl, transferAdmin, updateSpace, uploadImage,
   confirmEmailChange,
   login,
@@ -258,6 +262,109 @@ test('/me/* : renouvellement puis appel rejoué', async () => {
 test('410 lu comme link_invalid', async () => {
   setFetch(async () => problem(410, 'link_invalid'));
   await assert.rejects(confirmEmailChange('t'), (e: ApiError) => e.status === 410 && e.code === 'link_invalid');
+});
+
+test('changeUsername : PATCH /me avec le pseudo', async () => {
+  let seen: { url: string; init?: RequestInit } | null = null;
+  setFetch(async (url, init) => {
+    seen = { url: String(url), init };
+    return json({ ...user, username: 'neo' });
+  });
+  assert.equal((await changeUsername('neo')).username, 'neo');
+  assert.equal(seen!.url, '/api/identity/me');
+  assert.equal(seen!.init!.method, 'PATCH');
+  assert.equal(seen!.init!.body, JSON.stringify({ username: 'neo' }));
+});
+
+test('changeUsername et avatarTicket : renouvellement sur 401', async () => {
+  for (const run of [() => changeUsername('neo'), () => avatarTicket()]) {
+    const calls: string[] = [];
+    let first = true;
+    setFetch(async (url) => {
+      calls.push(String(url));
+      if (String(url).endsWith('/sessions/refresh')) return new Response(null, { status: 204 });
+      if (first) {
+        first = false;
+        return problem(401, 'unauthenticated');
+      }
+      return json({ ...user, ticket: 't', upload_url: '/api/media/files?ticket=t', expires_at: 'x' });
+    });
+    await run();
+    assert.equal(calls.length, 3);
+    assert.equal(calls[1], '/api/identity/sessions/refresh');
+  }
+});
+
+test('avatarTicket : POST sans corps', async () => {
+  let seen: RequestInit | undefined;
+  setFetch(async (_url, init) => {
+    seen = init;
+    return json({ ticket: 't', upload_url: '/api/media/files?ticket=t', expires_at: 'x' });
+  });
+  assert.equal((await avatarTicket()).upload_url, '/api/media/files?ticket=t');
+  assert.equal(seen!.method, 'POST');
+  assert.equal(seen!.body, undefined);
+});
+
+test('uploadFile : Blob brut, sans Content-Type JSON', async () => {
+  let seen: { url: string; init?: RequestInit } | null = null;
+  setFetch(async (url, init) => {
+    seen = { url: String(url), init };
+    return json({ file_id: 'f1' });
+  });
+  const blob = new Blob(['abc'], { type: 'image/png' });
+  assert.deepEqual(await uploadFile('/api/media/files?ticket=t', blob), { file_id: 'f1' });
+  assert.equal(seen!.url, '/api/media/files?ticket=t');
+  assert.equal(seen!.init!.method, 'POST');
+  assert.equal(seen!.init!.body, blob);
+  assert.equal(seen!.init!.credentials, 'same-origin');
+  assert.equal(new Headers(seen!.init!.headers).has('Content-Type'), false);
+});
+
+test('uploadFile : pas de renouvellement sur 401, 413 et 415 lus', async () => {
+  const calls: string[] = [];
+  setFetch(async (url) => {
+    calls.push(String(url));
+    return problem(401, 'unauthenticated');
+  });
+  await assert.rejects(uploadFile('/u', new Blob(['x'])), (e: ApiError) => e.status === 401);
+  assert.equal(calls.length, 1);
+  setFetch(async () => problem(413, 'file_too_large'));
+  await assert.rejects(uploadFile('/u', new Blob(['x'])), (e: ApiError) => e.code === 'file_too_large');
+  setFetch(async () => problem(415, 'unsupported_type'));
+  await assert.rejects(uploadFile('/u', new Blob(['x'])), (e: ApiError) => e.code === 'unsupported_type');
+  setFetch(async () => {
+    throw new Error('x');
+  });
+  await assert.rejects(uploadFile('/u', new Blob(['x'])), NetworkError);
+});
+
+test('avatarUrl : identifiant encodé ou avatar par défaut', () => {
+  assert.equal(avatarUrl('a b'), '/api/media/avatars/a%20b');
+  assert.equal(avatarUrl(null), '/avatar-defaut.svg');
+});
+
+test('changeUsername : 409 username_taken et 422 invalid_username', async () => {
+  setFetch(async () => problem(409, 'username_taken'));
+  await assert.rejects(changeUsername('neo'), (e: ApiError) => e instanceof ApiError && e.code === 'username_taken');
+  setFetch(async () => problem(422, 'invalid_username'));
+  await assert.rejects(changeUsername('N'), (e: ApiError) => e instanceof ApiError && e.code === 'invalid_username');
+});
+
+test('uploadFile : 403 ticket_invalid', async () => {
+  setFetch(async () => problem(403, 'ticket_invalid'));
+  await assert.rejects(uploadFile('/u', new Blob(['x'])), (e: ApiError) => e instanceof ApiError && e.code === 'ticket_invalid');
+});
+
+test('changeUsername et avatarTicket : renouvellement refusé, session perdue', async () => {
+  for (const run of [() => changeUsername('neo'), () => avatarTicket()]) {
+    let lost = 0;
+    setSessionLostHandler(() => lost++);
+    setFetch(async () => problem(401, 'unauthenticated'));
+    await assert.rejects(run(), (e: ApiError) => e.code === 'unauthenticated');
+    assert.equal(lost, 1);
+    setSessionLostHandler(() => {});
+  }
 });
 
 test('appels de membres et de personnalisation : URL, méthode, corps', async () => {

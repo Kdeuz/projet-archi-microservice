@@ -145,6 +145,29 @@ export const confirmEmailChange = (token: string) =>
 export const requestPasswordChange = () => call<void>('POST', BASE + '/me/password-changes');
 export const requestEmailChange = (newEmail: string) =>
   call<void>('POST', BASE + '/me/email-changes', { new_email: newEmail });
+export const changeUsername = (username: string) => call<Me>('PATCH', BASE + '/me', { username });
+export interface AvatarTicket {
+  ticket: string;
+  upload_url: string;
+  expires_at: string;
+}
+export const avatarTicket = () => call<AvatarTicket>('POST', BASE + '/me/avatar-upload-tickets');
+
+/** Envoie le fichier brut à `upload_url` (billet à usage unique : pas de renouvellement de session). */
+export async function uploadFile(url: string, file: Blob): Promise<{ file_id: string }> {
+  let res: Response;
+  try {
+    res = await doFetch(url, { method: 'POST', credentials: 'same-origin', body: file });
+  } catch {
+    throw new NetworkError();
+  }
+  if (!res.ok) throw await toError(res);
+  return (await res.json()) as { file_id: string };
+}
+
+export const DEFAULT_AVATAR = '/avatar-defaut.svg';
+export const avatarUrl = (fileId: string | null | undefined) =>
+  fileId ? `/api/media/avatars/${encodeURIComponent(fileId)}` : DEFAULT_AVATAR;
 
 // Client de `core` (`/api/core`).
 export const CORE = '/api/core';
