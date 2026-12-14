@@ -1,5 +1,7 @@
-// Test de charge E02 et E03 : latence de livraison des messages directs puis des messages de groupe
-// (OKR-1) avec 50 connectés (OKR-2).
+// Test de charge E02, E03 et E04 : latence de livraison des messages directs, des messages de groupe
+// puis des messages de salon (OKR-1), avec 50 puis 500 connectés (OKR-2).
+// Palier 50 : 50 utilisateurs, 1 serveur de 50 (seuillé). Palier 500 : 500 utilisateurs, 10 serveurs
+// de 50, 5 salons chacun (sans seuil de latence). E04-REQ-62, E04-REQ-63.
 // Une seule horloge, celle de k6 (AD-35). Lancé par `load/run.sh`.
 import http from 'k6/http';
 import exec from 'k6/execution';
@@ -14,6 +16,10 @@ const P95_MAX_MS = Number(__ENV.P95_MAX_MS || 1000);
 const WS_URL = BASE_URL.replace(/^http/, 'ws') + '/ws';
 const USERS = 50;
 const GROUP_SIZE = 5;
+const TOTAL_USERS = 500;
+const SERVER_SIZE = 50;
+const SERVERS = TOTAL_USERS / SERVER_SIZE;
+const CHANNELS = 5;
 const PASSWORD = 'charge-test-12';
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
@@ -23,9 +29,19 @@ const envoisRefuses = new Counter('envois_refuses');
 const latenceGroupes = new Trend('latence_groupes', true);
 const livraisonsGroupes = new Counter('livraisons_groupes');
 const envoisRefusesGroupes = new Counter('envois_refuses_groupes');
+const latenceServeurs50 = new Trend('latence_serveurs50', true);
+const livraisonsServeurs50 = new Counter('livraisons_serveurs50');
+const envoisServeurs50 = new Counter('envois_serveurs50');
+const envoisRefusesServeurs50 = new Counter('envois_refuses_serveurs50');
+const fenetreServeurs50 = new Trend('fenetre_serveurs50');
+const latenceServeurs500 = new Trend('latence_serveurs500', true);
+const livraisonsServeurs500 = new Counter('livraisons_serveurs500');
+const envoisServeurs500 = new Counter('envois_serveurs500');
+const envoisRefusesServeurs500 = new Counter('envois_refuses_serveurs500');
+const fenetreServeurs500 = new Trend('fenetre_serveurs500');
 
 export const options = {
-  setupTimeout: '300s',
+  setupTimeout: '900s',
   scenarios: {
     essai: {
       executor: 'per-vu-iterations',
@@ -50,6 +66,22 @@ export const options = {
       maxDuration: '2m',
       exec: 'groupes',
     },
+    serveurs50: {
+      executor: 'per-vu-iterations',
+      vus: SERVER_SIZE,
+      iterations: 1,
+      startTime: '180s',
+      maxDuration: '2m',
+      exec: 'serveurs50',
+    },
+    serveurs500: {
+      executor: 'per-vu-iterations',
+      vus: TOTAL_USERS,
+      iterations: 1,
+      startTime: '270s',
+      maxDuration: '3m',
+      exec: 'serveurs500',
+    },
   },
   thresholds: {
     latence_livraison: ['p(95)<' + P95_MAX_MS],
@@ -58,6 +90,9 @@ export const options = {
     latence_groupes: ['p(95)<' + P95_MAX_MS],
     livraisons_groupes: ['count>0'],
     envois_refuses_groupes: ['count==0'],
+    latence_serveurs50: ['p(95)<' + P95_MAX_MS],
+    livraisons_serveurs50: ['count>0'],
+    envois_refuses_serveurs50: ['count==0'],
   },
 };
 
@@ -108,7 +143,7 @@ function requestFriendship(from, username) {
 export function setup() {
   const prefix = Date.now().toString(36);
   const users = [];
-  for (let i = 0; i < USERS; i++) {
+  for (let i = 0; i < TOTAL_USERS; i++) {
     const username = `lt${prefix}_${i}`;
     const email = `${username}@charge.test`;
     expect(api('POST', 'identity', '/accounts', { email, username, password: PASSWORD }, null), [202], 'inscription');
@@ -151,11 +186,44 @@ export function setup() {
     const gid = res.json('conversation_id');
     for (let i = first; i < first + GROUP_SIZE; i++) users[i].group_conversation_id = gid;
   }
+  // Serveurs : 10 serveurs de 50 (utilisateurs 50s..50s+49), 5 salons, les membres rejoignent par invitation.
+  for (let s = 0; s < SERVERS; s++) {
+    const first = s * SERVER_SIZE;
+    const creator = users[first];
+    const created = api('POST', 'core', '/servers', { name: 'charge-' + s }, creator.token);
+    expect(created, [201], 'création du serveur');
+    const sid = created.json('space_id');
+    for (let c = 1; c < CHANNELS; c++) {
+      expect(api('POST', 'core', `/servers/${sid}/channels`, { name: 'salon-' + c }, creator.token), [201], 'création du salon');
+    }
+    const listed = api('GET', 'core', `/servers/${sid}/channels`, null, creator.token);
+    expect(listed, [200], 'liste des salons');
+    const channels = listed.json('channels').map((ch) => ch.conversation_id);
+    if (channels.length !== CHANNELS) fail(`serveur ${s} : ${channels.length} salons, attendu ${CHANNELS}`);
+    const invite = api('POST', 'core', `/servers/${sid}/invites`, { max_uses: SERVER_SIZE, max_age_seconds: 3600 }, creator.token);
+    expect(invite, [201], 'création de l’invitation');
+    const code = invite.json('code');
+    for (let i = first + 1; i < first + SERVER_SIZE; i++) {
+      let joined = false;
+      for (let t = 0; t < 40 && !joined; t++) {
+        const res = api('POST', 'core', `/invites/${code}/accept`, null, users[i].token);
+        if (res.status === 404) {
+          sleep(0.5);
+          continue;
+        }
+        expect(res, [200, 201], 'acceptation de l’invitation');
+        joined = true;
+      }
+      if (!joined) fail(`profil ${users[i].username} jamais copié dans core`);
+    }
+    for (let i = first; i < first + SERVER_SIZE; i++) users[i].server_channels = channels;
+  }
   return users.map((u) => ({
     user_id: u.user_id,
     token: u.token,
     conversation_id: u.conversation_id,
     group_conversation_id: u.group_conversation_id,
+    server_channels: u.server_channels,
   }));
 }
 
@@ -310,6 +378,81 @@ export function groupes(users) {
   );
 }
 
+// Serveurs : l'utilisateur n est le VU n. Même rythme que `groupes`, dans les salons de son serveur.
+function serverPhase(me, metrics) {
+  let timer;
+  let k = 0;
+  const index = exec.scenario.iterationInTest;
+  return openSocket(
+    me,
+    (message) => {
+      if (!me.server_channels.includes(message.conversation_id) || message.author_id === me.user_id) return;
+      const m = /^t=(\d+)$/.exec(message.content || '');
+      if (m) {
+        metrics.latence.add(Date.now() - Number(m[1]));
+        metrics.livraisons.add(1);
+      }
+    },
+    (socket) => {
+      metrics.fenetre.add(Date.now());
+      setTimeout(() => {
+        timer = setInterval(() => {
+          const channel = me.server_channels[(index + k++) % CHANNELS];
+          metrics.envois.add(1);
+          send({ token: me.token, conversation_id: channel }, 't=' + Date.now()).then((res) => {
+            if (res.status !== 201) metrics.refuses.add(1);
+          });
+        }, 2000);
+        setTimeout(() => {
+          clearInterval(timer);
+          setTimeout(() => {
+            metrics.fenetre.add(Date.now());
+            stop(socket);
+          }, 2000);
+        }, 60000);
+      }, 5000);
+    },
+  );
+}
+
+const metrics50 = {
+  latence: latenceServeurs50,
+  livraisons: livraisonsServeurs50,
+  envois: envoisServeurs50,
+  refuses: envoisRefusesServeurs50,
+  fenetre: fenetreServeurs50,
+};
+const metrics500 = {
+  latence: latenceServeurs500,
+  livraisons: livraisonsServeurs500,
+  envois: envoisServeurs500,
+  refuses: envoisRefusesServeurs500,
+  fenetre: fenetreServeurs500,
+};
+
+export function serveurs50(users) {
+  return serverPhase(users[exec.scenario.iterationInTest], metrics50);
+}
+
+export function serveurs500(users) {
+  return serverPhase(users[exec.scenario.iterationInTest], metrics500);
+}
+
+function tierSummary(data, n) {
+  const val = (name, key) => {
+    const x = data.metrics[name];
+    return x && x.values && x.values[key] !== undefined ? x.values[key] : null;
+  };
+  return {
+    p95_ms: val('latence_serveurs' + n, 'p(95)'),
+    count: val('livraisons_serveurs' + n, 'count') || 0,
+    sends: val('envois_serveurs' + n, 'count') || 0,
+    refused_sends: val('envois_refuses_serveurs' + n, 'count') || 0,
+    window_start_ms: val('fenetre_serveurs' + n, 'min'),
+    window_end_ms: val('fenetre_serveurs' + n, 'max'),
+  };
+}
+
 export function handleSummary(data) {
   const m = data.metrics.latence_livraison;
   const p95 = m && m.values ? m.values['p(95)'] : null;
@@ -334,9 +477,17 @@ export function handleSummary(data) {
     groups_refused_sends: grefused,
     groups_threshold_ok: gp95 !== null && gcount > 0 && grefused === 0 && gp95 < P95_MAX_MS,
   };
+  const t50 = tierSummary(data, 50);
+  const t500 = tierSummary(data, 500);
+  for (const [k, v] of Object.entries(t50)) summary['servers50_' + k] = v;
+  for (const [k, v] of Object.entries(t500)) summary['servers500_' + k] = v;
+  summary.servers50_threshold_ok =
+    t50.p95_ms !== null && t50.count > 0 && t50.refused_sends === 0 && t50.p95_ms < P95_MAX_MS;
   return {
     '/out/summary.json': JSON.stringify(summary, null, 2),
     stdout: `\nlatence_livraison : p95=${p95} ms, ${count} mesures, seuil ${summary.threshold} : ${summary.threshold_ok ? 'ok' : 'dépassé'}\n` +
-      `latence_groupes : p95=${gp95} ms, ${gcount} mesures, seuil ${summary.threshold} : ${summary.groups_threshold_ok ? 'ok' : 'dépassé'}\n`,
+      `latence_groupes : p95=${gp95} ms, ${gcount} mesures, seuil ${summary.threshold} : ${summary.groups_threshold_ok ? 'ok' : 'dépassé'}\n` +
+      `latence_serveurs50 : p95=${t50.p95_ms} ms, ${t50.count} mesures, ${t50.sends} envois, seuil ${summary.threshold} : ${summary.servers50_threshold_ok ? 'ok' : 'dépassé'}\n` +
+      `latence_serveurs500 : p95=${t500.p95_ms} ms, ${t500.count} mesures, ${t500.sends} envois, sans seuil\n`,
   };
 }
