@@ -1,6 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ApiError, NetworkError, login, me, setFetch, setSessionLostHandler } from './api.ts';
+import {
+  ApiError,
+  NetworkError,
+  confirmEmailChange,
+  login,
+  me,
+  requestEmailChange,
+  requestPasswordChange,
+  requestPasswordReset,
+  setFetch,
+  setPassword,
+  setSessionLostHandler,
+} from './api.ts';
 
 const problem = (status: number, code: string, headers: Record<string, string> = {}, extra = {}) =>
   new Response(JSON.stringify({ code, ...extra }), {
@@ -177,4 +189,50 @@ test('client MP : URL, méthode, corps et en-tête', async () => {
   assert.deepEqual(row(7), ['DELETE', '/api/core/conversations/c1/messages/m1', undefined]);
   assert.equal(seen[8].url, '/api/core/clock');
   assert.deepEqual(row(9), ['POST', '/api/core/latency-samples', '{"samples":[{"message_id":"m","latency_ms":5}]}']);
+});
+
+test('appels sans session : chemin, corps, aucun renouvellement sur 401', async () => {
+  const calls: { url: string; method?: string; body?: string }[] = [];
+  setFetch(async (url, init) => {
+    calls.push({ url: String(url), method: init?.method, body: init?.body as string });
+    return problem(401, 'unauthenticated');
+  });
+  await assert.rejects(requestPasswordReset('a@b.c'));
+  await assert.rejects(setPassword('tok', 'abcd'));
+  await assert.rejects(confirmEmailChange('tok'));
+  assert.deepEqual(
+    calls.map((c) => [c.url, c.method, c.body]),
+    [
+      ['/api/identity/password-resets', 'POST', '{"email":"a@b.c"}'],
+      ['/api/identity/passwords', 'POST', '{"token":"tok","new_password":"abcd"}'],
+      ['/api/identity/email-changes/confirm', 'POST', '{"token":"tok"}'],
+    ],
+  );
+});
+
+test('/me/* : renouvellement puis appel rejoué', async () => {
+  const calls: string[] = [];
+  let first = true;
+  setFetch(async (url, init) => {
+    calls.push(String(url));
+    if (String(url).includes('/me/') && first) {
+      first = false;
+      return problem(401, 'unauthenticated');
+    }
+    if (String(url).endsWith('/email-changes')) assert.equal(init?.body, '{"new_email":"n@b.c"}');
+    return new Response(null, { status: 202 });
+  });
+  await requestEmailChange('n@b.c');
+  await requestPasswordChange();
+  assert.deepEqual(calls, [
+    '/api/identity/me/email-changes',
+    '/api/identity/sessions/refresh',
+    '/api/identity/me/email-changes',
+    '/api/identity/me/password-changes',
+  ]);
+});
+
+test('410 lu comme link_invalid', async () => {
+  setFetch(async () => problem(410, 'link_invalid'));
+  await assert.rejects(confirmEmailChange('t'), (e: ApiError) => e.status === 410 && e.code === 'link_invalid');
 });

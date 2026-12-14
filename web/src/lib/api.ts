@@ -134,6 +134,15 @@ export const login = (identifier: string, password: string) =>
   call<void>('POST', BASE + '/sessions', { identifier, password }, false);
 export const logout = () => call<void>('DELETE', BASE + '/sessions/current');
 export const me = () => call<Me>('GET', BASE + '/me');
+export const requestPasswordReset = (email: string) =>
+  call<void>('POST', BASE + '/password-resets', { email }, false);
+export const setPassword = (token: string, newPassword: string) =>
+  call<void>('POST', BASE + '/passwords', { token, new_password: newPassword }, false);
+export const confirmEmailChange = (token: string) =>
+  call<void>('POST', BASE + '/email-changes/confirm', { token }, false);
+export const requestPasswordChange = () => call<void>('POST', BASE + '/me/password-changes');
+export const requestEmailChange = (newEmail: string) =>
+  call<void>('POST', BASE + '/me/email-changes', { new_email: newEmail });
 
 // Client de `core` (`/api/core`).
 export const CORE = '/api/core';

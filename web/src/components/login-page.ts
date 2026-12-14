@@ -131,6 +131,7 @@ export class LoginPage extends LitElement {
           .value=${this.password}
           @field-input=${(e: Event) => (this.password = (e.target as TextField).value)}
         ></text-field>
+        <div class="alt"><a href="/forgot-password" @click=${this.go}>Mot de passe oublié ?</a></div>
         <button class="btn" ?disabled=${this.busy}>
           ${this.busy ? html`<span class="spin"></span>Connexion…` : 'Se connecter'}
         </button>

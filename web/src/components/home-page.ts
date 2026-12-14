@@ -100,6 +100,11 @@ export class HomePage extends LitElement {
     }
   }
 
+  private settings(e: Event) {
+    e.preventDefault();
+    navigate('/settings');
+  }
+
   render() {
     return html`<div class="home">
       <nav class="rail" aria-label="Serveurs"><i></i><i></i></nav>
@@ -113,6 +118,7 @@ export class HomePage extends LitElement {
         <div class="me">
           <div class="av" aria-hidden="true">${this.username.charAt(0).toUpperCase()}</div>
           <div class="name">${this.username}</div>
+          <a class="link out" href="/settings" @click=${this.settings}>Mon compte</a>
           <button class="link out" ?disabled=${this.leaving} @click=${this.out}>
             ${this.leaving ? '…' : 'Déconnexion'}
           </button>
