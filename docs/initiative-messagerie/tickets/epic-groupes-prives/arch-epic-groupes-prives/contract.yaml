@@ -96,7 +96,7 @@ enums:
   add_policy: [admin_only, all_members]
   image_slot: [icon, background]
   conversation_kind: [dm, group] # E04 adds channel
-  message_state: [sent, edited, deleted, removed]   # E04, E05 add pending, in_review
+  message_state: [sent, edited, deleted, removed]   # E09 adds pending, in_review (AD-49 of the E04 arch-epic)
   file_purpose: [avatar, export, space_icon, space_background]
   audit_action: [message.removed, member.excluded, admin.transferred]   # E05, E09 add theirs
 

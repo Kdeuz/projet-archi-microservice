@@ -1,0 +1,148 @@
+# Contracts owned by epic E04 (servers and channels).
+# Companion of arch-epic-serveurs-et-salons.md. Extends the E03 contract
+# (../../epic-groupes-prives/arch-epic-groupes-prives/contract.yaml), the E02 contract
+# (../../epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml) and the E01 contract
+# (../../epic-comptes-et-profils/arch-epic-comptes-et-profils/contract.yaml):
+# envelope, streams, access token, media ticket, error format, space, member, message routes and client rules are defined there.
+# Field names are snake_case, dates are RFC 3339 UTC, ids are UUIDv7.
+version: 1
+status: final
+
+errors:                          # added to ProblemCode in crates/common
+  codes:
+    owner_cannot_leave: 409      # the server owner leaves: transfer the role or delete the server first (AD-46)
+    server_limit_reached: 409    # the joining or added user is already in server_max_per_user servers
+    layout_full: 409             # server_max_channels or server_max_categories reached
+    layout_outdated: 409         # PUT /layout does not list every current category and channel exactly once
+    invite_expired: 410          # invite expired, revoked, or max_uses reached: same answer
+    # not_found (404): unknown invite code; space, channel or category the caller is not a member of, checked before any other rule (INV-2)
+    # permission_denied (403), already_member (409), space_full (409) come from the E03 contract
+    # validation_failed (422), cannot_target_self (422) come from earlier contracts
+
+limits:                          # configuration defaults, environment variables
+  server_max_members: 1000       # product owner 2026-12-14
+  server_max_per_user: 100       # servers one user belongs to; checked under the user's profile_copies row FOR UPDATE (AD-51)
+  server_max_channels: 100       # product owner 2026-12-14
+  server_max_categories: 50      # product owner 2026-12-14
+  server_name: { min: 1, max: 100 }       # E03 space_name; required at creation
+  channel_name: { min: 1, max: 100 }      # Unicode scalar values, trimmed, no control characters, not unique
+  category_name: { min: 1, max: 100 }     # same rules
+  default_channel_name: "général"         # created with the server, outside any category
+  invite_code: { length: 12, alphabet: "[A-Za-z0-9]", source: "rand, as identity tokens (services/identity/src/security.rs)" }   # about 71 bits
+  invite_max_age_seconds: { allowed: [1800, 3600, 21600, 43200, 86400, 604800, null], default: 86400 }   # null: no expiry
+  invite_max_uses: { allowed: [null, 1, 5, 10, 25, 50, 100], default: null }                           # null: no limit
+
+http:
+  core:                          # prefix /api/core; every route needs the access token
+    - { method: POST, path: /servers, body: { name: string },
+        responses: { 201: space, 409: server_limit_reached, 422: validation_failed } }   # creator becomes owner; channel default_channel_name created
+    - { method: DELETE, path: "/servers/{space_id}",
+        responses: { 204: "server deleted with its channels, messages, categories and invites; images released", 403: permission_denied, 404: not_found } }   # owner only
+    - { method: PUT, path: "/servers/{space_id}/owner", body: { user_id: uuid },
+        responses: { 200: "space; to oneself: no write", 403: permission_denied, 404: "not_found, also when user_id is not a member" } }   # owner only; audit owner.transferred
+    - { method: GET, path: "/servers/{space_id}/channels",
+        responses: { 200: server_channels, 404: not_found } }
+    - { method: POST, path: "/servers/{space_id}/categories", body: { name: string },
+        responses: { 201: category, 403: permission_denied, 404: not_found, 409: layout_full, 422: validation_failed } }   # owner only; appended last
+    - { method: PATCH, path: "/servers/{space_id}/categories/{category_id}", body: { name: string },
+        responses: { 200: category, 403: permission_denied, 404: not_found, 422: validation_failed } }   # owner only
+    - { method: DELETE, path: "/servers/{space_id}/categories/{category_id}",
+        responses: { 204: "category deleted; its channels move to the end of the uncategorized list, in their order", 403: permission_denied, 404: not_found } }   # owner only
+    - { method: POST, path: "/servers/{space_id}/channels", body: { name: string, category_id: "uuid | null" },
+        responses: { 201: channel, 403: permission_denied, 404: not_found, 409: layout_full, 422: "validation_failed, also for a category_id of another server" } }   # owner only; appended last in its category
+    - { method: PATCH, path: "/servers/{space_id}/channels/{conversation_id}", body: { name: string },
+        responses: { 200: channel, 403: permission_denied, 404: not_found, 422: validation_failed } }   # owner only
+    - { method: DELETE, path: "/servers/{space_id}/channels/{conversation_id}",
+        responses: { 204: "channel deleted with its messages and read markers; no recovery", 403: permission_denied, 404: not_found } }   # owner only; the last channel may go, the server then has none (AD-47)
+    - { method: PUT, path: "/servers/{space_id}/layout",
+        body: { categories: "[uuid], every category once, in display order", channels: "[{ conversation_id: uuid, category_id: uuid | null }], every channel once, in display order within its category" },
+        responses: { 200: server_layout, 403: permission_denied, 404: not_found, 409: "layout_outdated: an id missing, repeated, or not in this server", 422: "validation_failed: body unreadable" } }   # owner only
+    - { method: POST, path: "/servers/{space_id}/invites", body: { max_age_seconds: "int | null, optional", max_uses: "int | null, optional" },
+        responses: { 201: invite, 404: not_found, 422: "validation_failed: value outside the allowed lists" } }   # any member
+    - { method: GET, path: "/servers/{space_id}/invites",
+        responses: { 200: { invites: "[invite], active only: the owner sees every invite, a member sees their own" }, 404: not_found } }
+    - { method: DELETE, path: "/servers/{space_id}/invites/{code}",
+        responses: { 204: "revoked; idempotent", 403: "permission_denied: neither owner nor creator", 404: not_found } }   # a creator who left the server is no longer a member: only the owner revokes
+    - { method: GET, path: "/invites/{code}",
+        responses: { 200: invite_preview, 404: not_found, 410: invite_expired } }   # any authenticated user who holds the code
+    - { method: POST, path: "/invites/{code}/accept",
+        responses: { 201: "space: joined, one use counted", 200: "space: already a member, no use counted, even for an expired, revoked or exhausted invite", 404: not_found,
+                     409: [space_full, server_limit_reached], 410: invite_expired } }   # E05 adds the ban refusal here (INV-6)
+  changed_by_e04:                # E02 and E03 routes, new behavior for kind = server or channel
+    - "GET /spaces, GET /spaces/{id}: servers included; space.server set, space.conversation_id null"
+    - "PATCH /spaces/{id}, POST /spaces/{id}/image-upload-tickets: server owner only"
+    - "POST /spaces/{id}/members on a server: any member adds an accepted friend; no add_policy; server_max_members; 409 server_limit_reached for the added user"
+    - "DELETE /spaces/{id}/members/{user_id} on a server: 403 permission_denied for everyone (exclusion is E05)"
+    - "DELETE /spaces/{id}/members/me on a server: 409 owner_cannot_leave for the owner; successor_id ignored"
+    - "PUT /spaces/{id}/members/{user_id}/nickname on a server: self, or the owner for any member"
+    - "PATCH /groups/{id}, PUT /groups/{id}/admin with a server id: 404 not_found"
+    - "GET /conversations: channels never listed; use GET /servers/{id}/channels"
+    - "message routes on a channel: access by membership of its server; no friendship rule; a block has no effect"
+    - "POST /conversations/{id}/messages/{message_id}/removal on a channel: 403 permission_denied (E05)"
+    - "PUT /conversations/{id}/read-marker on a channel: stored; read_marker.updated goes to the caller's own connections only"
+
+types:
+  space:                         # E03 type, extended
+    conversation_id: "uuid | null"   # group: its only conversation; server: null
+    server: { owner_id: uuid }   # kind server only
+  member:                        # E03 type, extended
+    is_admin: bool               # group admin; always false in a server
+    is_owner: bool               # server owner; always false in a group
+  category: { category_id: uuid, space_id: uuid, name: string, position: int }
+  channel: { conversation_id: uuid, space_id: uuid, name: string, category_id: "uuid | null", position: int }
+  server_layout:                 # positions start at 0; channels ordered within their category, uncategorized first
+    space_id: uuid
+    categories: [category]
+    channels: [channel]
+  server_channels:               # GET /servers/{id}/channels
+    layout: server_layout
+    channels: "[{ conversation_id: uuid, seq: int, last_read_seq: int }]"   # last_read_seq of the caller
+  invite:
+    code: string
+    space_id: uuid
+    creator_id: "uuid | null"    # null: deleted account
+    created_at: datetime
+    expires_at: "datetime | null"
+    max_uses: "int | null"
+    uses: int
+  invite_preview:
+    code: string
+    expires_at: "datetime | null"
+    space: { space_id: uuid, name: string, icon_file_id: "uuid | null", member_count: int }
+    is_member: bool
+
+enums:
+  space_kind: [group, server]
+  conversation_kind: [dm, group, channel]
+  audit_action: [message.removed, member.excluded, admin.transferred, owner.transferred]   # E05, E09 add theirs
+  # message_state is unchanged in E04: [sent, edited, deleted, removed]; E09 adds pending and in_review (AD-49)
+
+moderation_gate:                 # AD-49; spine AD-8
+  applies_to: "create and edit of a message in a conversation of kind channel; webhook messages (E10) included; never dm or group (OQ-1)"
+  position: "inside core, after the commit of the change, before any delivery of that change"
+  input: "the committed message and its conversation"
+  e04_verdict: "deliver, always: no state change, no delay, no NATS request"
+  reserved_for_e09:              # documented here, absent from the schema until E09
+    pending: "committed, waiting for the score; invisible to the other members (AD-8)"
+    in_review: "masked after a score above the masking threshold; an alert is open (AD-8)"
+
+websocket:
+  server_to_client:              # added to the E02 and E03 frames
+    server.layout.updated: { layout: server_layout }   # after any category or channel change: to every member
+  changed_by_e04:
+    - "space.removed: also to every member when the owner deletes the server"
+    - "space.updated: also after an owner transfer or a server setting change: to every member"
+    - "member.updated: also when a user joins by invite: to every member, the new member included; the new member also gets space.updated"
+    - "typing.started in a channel: to every member of the server except the author"
+    - "read_marker.updated in a channel: to the caller's own connections only"
+    - "presence.updated: to accepted friends and to co-members of every space, groups and servers, without duplicates"
+  client_rules:
+    - "on server.layout.updated, replace the whole layout; a channel absent from it is deleted: drop it and its messages"
+    - "on opening a channel, call GET /changes or the history, as for any conversation (E02 rules)"
+
+events:
+  # No new JetStream event. Server deletion and image changes reuse core.file.released (E03 contract).
+
+export_parts:                    # appended to identity EXPORT_PARTS
+  core.memberships: "E03 part; also servers: is_owner (exact columns left to bmad-build)"
+  core.invites: "invites created by the user: code, space id, created_at, expires_at, max_uses, uses"
