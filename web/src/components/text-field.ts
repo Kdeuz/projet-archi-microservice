@@ -23,8 +23,9 @@ export class TextField extends LitElement {
         letter-spacing: 0.04em; color: var(--muted); margin: var(--s4) 0 6px;
       }
       .wrap { position: relative; }
+      /* box-sizing : la règle globale de tokens.css ne traverse pas le shadow DOM. */
       input {
-        width: 100%; height: 44px; background: var(--field); border: 1px solid var(--border);
+        box-sizing: border-box; width: 100%; height: 44px; background: var(--field); border: 1px solid var(--border);
         border-radius: var(--r-md); color: var(--text); padding: 0 var(--s3); font: inherit;
       }
       input[aria-invalid='true'] { border-color: var(--danger); }
@@ -48,6 +49,15 @@ export class TextField extends LitElement {
     this.dispatchEvent(new CustomEvent('field-input', { bubbles: true, composed: true }));
   }
 
+  /** L'`<input>` vit dans le shadow DOM : le `<form>` hôte ne le voit pas, Entrée ne soumet rien sans ce relais. */
+  private onKeydown(e: KeyboardEvent) {
+    if (e.key !== 'Enter' || e.isComposing) return;
+    const form = this.closest('form');
+    if (!form) return;
+    e.preventDefault();
+    form.requestSubmit();
+  }
+
   render() {
     const id = `f-${this.name}`;
     const isPw = this.type === 'password';
@@ -64,6 +74,7 @@ export class TextField extends LitElement {
           aria-invalid=${invalid ? 'true' : nothing}
           aria-describedby=${invalid || this.hint ? `${id}-d` : nothing}
           @input=${this.onInput}
+          @keydown=${this.onKeydown}
         />
         ${isPw
           ? html`<button

@@ -15,6 +15,7 @@ test('routes connues', { skip: !has }, async () => {
   assert.equal(match('http://x/change-password?token=t'), 'change-password');
   assert.equal(match('http://x/confirm-email?token=t'), 'confirm-email');
   assert.equal(match('http://x/settings'), 'settings');
+  assert.equal(match('http://x/settings/exports'), 'settings');
   assert.equal(match('http://x/invite/abcDEF123456'), 'invite');
   assert.equal(match('http://x/inconnu'), 'not-found');
 });

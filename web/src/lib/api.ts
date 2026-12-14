@@ -102,7 +102,8 @@ function sharedRefresh(): Promise<void> {
   return refreshing;
 }
 
-async function call<T>(method: string, path: string, body?: unknown, retry = true, headers?: Record<string, string>): Promise<T> {
+/** Appelle, renouvelle la session sur `401 unauthenticated`, lève `ApiError` hors 2xx. Rend la réponse. */
+async function send(method: string, path: string, body?: unknown, retry = true, headers?: Record<string, string>): Promise<Response> {
   let res = await raw(method, path, body, headers);
   if (res.status === 401 && retry) {
     const err = await toError(res);
@@ -122,7 +123,12 @@ async function call<T>(method: string, path: string, body?: unknown, retry = tru
     }
   }
   if (!res.ok) throw await toError(res);
-  if (res.status === 204 || res.status === 202) return undefined as T;
+  return res;
+}
+
+async function call<T>(method: string, path: string, body?: unknown, retry = true, headers?: Record<string, string>): Promise<T> {
+  const res = await send(method, path, body, retry, headers);
+  if (res.status === 204) return undefined as T;
   const text = await res.text();
   return (text ? JSON.parse(text) : undefined) as T;
 }
@@ -165,6 +171,22 @@ export async function uploadFile(url: string, file: Blob): Promise<{ file_id: st
   if (!res.ok) throw await toError(res);
   return (await res.json()) as { file_id: string };
 }
+
+export type ExportStatus = 'requested' | 'assembling' | 'ready' | 'failed' | 'expired';
+export interface AccountExport {
+  export_id: string;
+  status: ExportStatus;
+  requested_at: string;
+  deadline_at: string;
+}
+export const requestExport = () => call<{ export_id: string; deadline_at: string }>('POST', BASE + '/me/exports');
+export const listExports = () => call<{ exports: AccountExport[] }>('GET', BASE + '/me/exports');
+/** Suit la redirection `302` vers le média (même origine) et rend le ZIP. */
+export async function downloadExport(id: string): Promise<Blob> {
+  const res = await send('GET', `${BASE}/me/exports/${encodeURIComponent(id)}/download`);
+  return res.blob();
+}
+export const deleteAccount = (password: string) => call<void>('DELETE', BASE + '/me', { password });
 
 export const DEFAULT_AVATAR = '/avatar-defaut.svg';
 export const avatarUrl = (fileId: string | null | undefined) =>

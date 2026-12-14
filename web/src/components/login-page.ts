@@ -23,6 +23,7 @@ export class LoginPage extends LitElement {
   @state() private busy = false;
   @state() private wait = 0;
   private expired = new URLSearchParams(location.search).has('expired');
+  private deleted = new URLSearchParams(location.search).has('deleted');
 
   protected firstUpdated() {
     this.shadowRoot?.querySelector<TextField>('text-field')?.focus();
@@ -36,6 +37,7 @@ export class LoginPage extends LitElement {
     e.preventDefault();
     if (this.busy) return;
     this.expired = false;
+    this.deleted = false;
     this.error = '';
     this.unverified = false;
     const id = this.identifier.trim();
@@ -106,6 +108,7 @@ export class LoginPage extends LitElement {
       <form novalidate @submit=${this.submit}>
         <h1>Content de te revoir</h1>
         <p class="sub">Connecte-toi pour retrouver tes conversations.</p>
+        ${this.deleted ? html`<div class="alert ok" role="status">Ton compte est supprimé.</div>` : nothing}
         ${this.expired ? html`<div class="alert warn" role="status">Ta session a expiré. Reconnecte-toi.</div>` : nothing}
         ${this.error ? html`<div class="alert err" role="alert" tabindex="-1">${this.error}</div>` : nothing}
         ${this.unverified
