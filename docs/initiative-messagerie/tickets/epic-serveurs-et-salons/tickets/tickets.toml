@@ -1,0 +1,164 @@
+# Stories de l'epic Serveurs et salons (E04).
+# L'ordre des tables est l'ordre de construction. Un `id` n'est jamais réutilisé.
+# Règle de découpage : chaque story est backend ou frontend, jamais les deux.
+# Une story frontend dépend de la story backend dont elle consomme le contrat.
+# Deux voies : backend (1 à 6) et frontend (7 et 8). Dans chaque voie, les stories touchent le même code et s'enchaînent.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Backend : créer un serveur et discuter dans un salon"
+description = "Un utilisateur crée un serveur, dont il devient propriétaire, avec son salon « général » ; un membre y ajoute un ami, et les membres discutent dans le salon en temps réel, chaque message passant par la porte de modération vide. Elle crée les tables des serveurs, des catégories et des salons dans `core`."
+verify = "Par `curl` et `websocat` sur la pile `compose` : A crée un serveur, reçoit `space.updated` et voit « général » dans `GET /servers/{id}/channels` ; A ajoute son ami B ; B ajoute son ami C, non ami de A ; C écrit et A reçoit `message.created` ; un tiers reçoit `404`. `cargo test -p core` est vert, dont 20 envois concurrents par 5 membres dans un salon (`seq` 1 à 20 sans trou) et `moderation_gate` appelée une fois par message de salon, jamais pour un MP."
+covers = ["E04-REQ-01", "E04-REQ-02", "E04-REQ-03", "E04-REQ-04", "E04-REQ-05", "E04-REQ-06", "E04-REQ-07", "E04-REQ-08", "E04-REQ-09", "E04-REQ-10", "E04-REQ-11", "E04-REQ-12", "E04-REQ-13", "E04-REQ-14", "E04-REQ-15", "E04-REQ-16", "E04-REQ-17", "E04-REQ-18", "E04-REQ-19", "E04-REQ-20"]
+okrs = ["OKR-1"]
+invariants = ["INV-1", "INV-2", "INV-3", "INV-4"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/arch-epic-serveurs-et-salons.md",
+  "docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/contract.yaml",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/arch-epic-serveurs-et-salons.md (AD-46, AD-47, AD-49, AD-50, AD-51)",
+  "architecture — docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/contract.yaml",
+]
+after = ["3.5", "2.2"]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Backend : rejoindre par lien d'invitation"
+description = "Un membre crée un lien d'invitation à durée et nombre d'utilisations choisis ; un utilisateur connecté voit l'aperçu du serveur puis le rejoint par ce lien, que le propriétaire ou le créateur peut révoquer. L'acceptation passe par la fonction d'entrée de la story 1 ; elle crée la table `invites`."
+verify = "Par `curl` et `websocat` : B crée un lien à 1 utilisation ; D lit l'aperçu, accepte, reçoit `space.updated`, et chaque membre reçoit `member.updated` ; E accepte le même lien et reçoit `410 invite_expired` ; B accepte et reçoit `200` sans utilisation comptée ; C révoque le lien de B et reçoit `403 permission_denied`. `cargo test -p core` est vert, dont deux acceptations concurrentes d'un lien à 1 utilisation (un `201`, un `410`)."
+covers = ["E04-REQ-03", "E04-REQ-08", "E04-REQ-09", "E04-REQ-21", "E04-REQ-22", "E04-REQ-23", "E04-REQ-24", "E04-REQ-25", "E04-REQ-26", "E04-REQ-27", "E04-REQ-28", "E04-REQ-29", "E04-REQ-30"]
+invariants = ["INV-1", "INV-2", "INV-6"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/arch-epic-serveurs-et-salons.md",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/arch-epic-serveurs-et-salons.md (AD-48, AD-51), section Component and state flows",
+  "architecture — docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/contract.yaml",
+]
+after = [1]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Backend : organiser et personnaliser le serveur"
+description = "Le propriétaire crée, renomme, supprime et réordonne catégories et salons, règle le nom, la photo et le fond du serveur, et supprime le serveur ; chaque membre reçoit la nouvelle organisation ou la fin d'accès."
+verify = "Par `curl` et `websocat` : A crée une catégorie et deux salons, réordonne, chaque membre reçoit `server.layout.updated` ; A supprime la catégorie, ses salons passent hors catégorie ; A pose une photo, chaque membre reçoit `space.updated` ; B renomme un salon et reçoit `403 permission_denied` ; A supprime le serveur, chaque membre reçoit `space.removed`, puis `404`. `cargo test -p core` est vert, dont un `PUT /layout` incomplet (`409 layout_outdated`, aucune position changée)."
+covers = ["E04-REQ-14", "E04-REQ-31", "E04-REQ-32", "E04-REQ-33", "E04-REQ-34", "E04-REQ-35", "E04-REQ-36", "E04-REQ-37", "E04-REQ-38", "E04-REQ-39", "E04-REQ-40", "E04-REQ-41", "E04-REQ-42", "E04-REQ-43", "E04-REQ-44"]
+invariants = ["INV-1", "INV-2"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/arch-epic-serveurs-et-salons.md",
+  "docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/contract.yaml",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/arch-epic-serveurs-et-salons.md (AD-46, AD-47), section Component and state flows",
+  "architecture — docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/contract.yaml",
+  "architecture — docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/arch-epic-groupes-prives.md (AD-43)",
+]
+after = [2, "1.5"]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 4
+type = "story"
+title = "Backend : membres, présence et propriétaire"
+description = "Les membres d'un serveur se voient avec pseudo et présence, règlent leur pseudo et partent ; le propriétaire règle tout pseudo et transfère son rôle, qui entre au journal d'audit, mais ne part pas ; le lien d'un créateur parti reste valide, et personne n'exclut avant E05."
+verify = "Par `curl` et `websocat` : `GET /spaces/{id}/members` rend `is_owner` et la présence ; un co-membre non ami reçoit `presence.updated` ; A transfère le rôle à B, chaque membre reçoit `space.updated` ; A part ensuite, B part et reçoit `409 owner_cannot_leave` ; A exclut C et reçoit `403 permission_denied`. `cargo test -p core` est vert, dont une ligne `owner.transferred` au journal après un transfert."
+covers = ["E04-REQ-41", "E04-REQ-45", "E04-REQ-46", "E04-REQ-47", "E04-REQ-48", "E04-REQ-49", "E04-REQ-50", "E04-REQ-51", "E04-REQ-52", "E04-REQ-53", "E04-REQ-54", "E04-REQ-55", "E01-REQ-31", "E01-REQ-33", "E01-REQ-45"]
+invariants = ["INV-1", "INV-2", "INV-8"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/arch-epic-serveurs-et-salons.md",
+  "docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/contract.yaml",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/arch-epic-serveurs-et-salons.md (AD-46, AD-48, AD-50), section Component and state flows",
+  "architecture — docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/contract.yaml",
+]
+after = [3]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 5
+type = "story"
+title = "Backend : compte supprimé et export dans les serveurs"
+description = "Un compte supprimé quitte chacun de ses serveurs, avec succession du propriétaire et suppression d'un serveur dont il était seul membre, et ses liens restent valides ; un export contient ses appartenances aux serveurs et ses liens."
+verify = "Par `curl` : A, propriétaire d'un serveur avec B et C, supprime son compte ; le membre entré le plus tôt devient propriétaire, les messages de A restent avec `author_id` `null`, ses liens restent acceptables ; D, seul membre de son serveur, supprime son compte et le serveur disparaît ; un export de B contient `core.memberships` avec ses serveurs et `core.invites`. `cargo test -p core` est vert, dont `core.file.released` pour la photo et le fond du serveur de D, et aucun identifiant de A dans `audit_log` après un `owner.transferred`."
+covers = ["E04-REQ-40", "E04-REQ-56", "E04-REQ-57", "E04-REQ-58", "E04-REQ-59", "E04-REQ-60", "E04-REQ-61", "E01-REQ-36", "E01-REQ-42"]
+invariants = ["INV-8"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/arch-epic-serveurs-et-salons.md",
+  "docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/arch-epic-groupes-prives.md",
+  "docs/adr/ADR-0005-consommateur-sans-perte.md",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/arch-epic-serveurs-et-salons.md (AD-46, AD-48), section Component and state flows",
+  "architecture — docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/arch-epic-groupes-prives.md (AD-39)",
+  "architecture — docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/arch-epic-amis-et-mp.md (AD-34)",
+]
+after = [4]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 6
+type = "story"
+title = "Backend : test de charge des serveurs"
+description = "Le test k6 rejouable mesure la latence de livraison en salon à 50 connectés en 1 serveur de 50, puis à 500 connectés en 10 serveurs de 50, et échoue au-dessus de 1 s au p95 à 50 (OKR-1 Passable). Le rapport donne, à 50 et à 500, le p95, l'écart à 300 ms et le nombre de connexions (OKR-2)."
+verify = "`docker compose run k6` sur la pile `compose` : deux paliers, 50 et 500 connectés, 5 salons par serveur, un message par utilisateur toutes les 2 s ; le rapport donne les deux p95, leurs écarts à 300 ms et les connexions lues dans les journaux de `gateway` ; le seuil `p(95)<1000` du palier 50 passe."
+covers = ["E04-REQ-62", "E04-REQ-63"]
+okrs = ["OKR-1", "OKR-2"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/arch-epic-serveurs-et-salons.md",
+  "docs/initiative-messagerie/tickets/epic-groupes-prives/tickets/story-backend-test-de-charge-des-groupes.md",
+  "docs/veille/k6-test-de-charge.md",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/arch-epic-serveurs-et-salons.md (AD-51), section Invariants and decisions",
+  "research — docs/veille/k6-test-de-charge.md",
+]
+after = [4, "3.6"]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 7
+type = "story"
+title = "Frontend : serveurs, salons et invitations"
+description = "Un utilisateur crée un serveur, ouvre ses salons et y discute en temps réel, crée un lien d'invitation, et rejoint un serveur par un lien. Elle consomme les stories 1 et 2."
+covers = ["E04-REQ-01", "E04-REQ-04", "E04-REQ-05", "E04-REQ-11", "E04-REQ-16", "E04-REQ-21", "E04-REQ-23", "E04-REQ-24", "E04-REQ-27"]
+context = ["docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/contract.yaml"]
+after = [2, "3.8"]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 8
+type = "story"
+title = "Frontend : organisation, personnalisation et membres"
+description = "Le propriétaire organise catégories et salons, personnalise et supprime le serveur, transfère son rôle ; un membre voit la liste des membres, règle son pseudo et part. Elle consomme les stories 3 et 4."
+covers = ["E04-REQ-31", "E04-REQ-32", "E04-REQ-33", "E04-REQ-38", "E04-REQ-39", "E04-REQ-42", "E04-REQ-45", "E04-REQ-46", "E04-REQ-47", "E04-REQ-49", "E04-REQ-54"]
+context = ["docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/contract.yaml"]
+after = [4, 7]
+hitl = false
+risk = "low"
+refine = true
