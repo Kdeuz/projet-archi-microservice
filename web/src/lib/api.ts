@@ -142,6 +142,7 @@ export const setPassword = (token: string, newPassword: string) =>
   call<void>('POST', BASE + '/passwords', { token, new_password: newPassword }, false);
 export const confirmEmailChange = (token: string) =>
   call<void>('POST', BASE + '/email-changes/confirm', { token }, false);
+export const setPresence = (status: Presence) => call<void>('PUT', BASE + '/me/presence', { status });
 export const requestPasswordChange = () => call<void>('POST', BASE + '/me/password-changes');
 export const requestEmailChange = (newEmail: string) =>
   call<void>('POST', BASE + '/me/email-changes', { new_email: newEmail });

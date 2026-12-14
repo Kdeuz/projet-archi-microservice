@@ -1,11 +1,14 @@
 import { LitElement, css, html } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
-import { ApiError, NetworkError, conversations, logout, spaceMembers, spaces, type Conversation, type Member, type Presence, type Space } from '../lib/api.ts';
+import { live } from 'lit/directives/live.js';
+import { ApiError, NetworkError, conversations, logout, setPresence, spaceMembers, spaces, type Conversation, type Member, type Presence, type Space } from '../lib/api.ts';
 import { sharedStyles } from '../styles/shared.ts';
 import { navigate } from '../lib/router.ts';
 import { onFrame, startLive } from '../lib/live.ts';
 import { DELETED_USER, dmConversations, previewText } from '../lib/dm.ts';
 import { applyPresence, groupTitle, homeFrameEffect } from '../lib/group.ts';
+import { PRESENCES, presenceColor, presenceErrorText, selfPresence } from '../lib/presence.ts';
+import { presenceLabel } from '../lib/friends.ts';
 import { startProbe } from '../lib/probe.ts';
 import './friends-panel.ts';
 import './dm-view.ts';
@@ -25,7 +28,13 @@ export class HomePage extends LitElement {
       .side { background: #202225; padding: var(--s4); display: flex; flex-direction: column; }
       .side img { height: 28px; width: auto; align-self: flex-start; margin-bottom: var(--s4); }
       .me { margin-top: auto; display: flex; align-items: center; gap: 10px; background: #18191c; border-radius: var(--r-md); padding: var(--s2); }
-      .name { font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; }
+      .av { position: relative; flex: none; width: 36px; height: 36px; line-height: 0; }
+      .sdot { position: absolute; right: -2px; bottom: -2px; width: 12px; height: 12px; border-radius: 9999px; border: 2px solid #18191c; box-sizing: border-box; }
+      .who { flex: 1; min-width: 0; }
+      .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+      .eff { color: var(--muted); font-size: 12px; }
+      .pick { margin-top: var(--s2); display: flex; align-items: center; justify-content: space-between; gap: var(--s2); font-size: 13px; color: var(--muted); }
+      .pick select { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--s2); font: inherit; min-width: 0; }
       .feed { display: flex; flex-direction: column; align-items: center; padding: var(--s5); color: var(--muted); overflow-y: auto; }
       .feed h2 { color: var(--text); margin: 0 0 6px; }
       .feed p, .hint { margin: 0; }
@@ -47,6 +56,8 @@ export class HomePage extends LitElement {
   @state() private open: { conversationId: string; peerName: string; spaceId?: string } | null = null;
   @state() private leaving = false;
   @state() private error = '';
+  @state() private self: { chosen: Presence; effective: Presence } | null = null;
+  @state() private picking = false;
 
   private stopLive?: () => void;
   private stopProbe?: () => void;
@@ -69,6 +80,8 @@ export class HomePage extends LitElement {
     super.connectedCallback();
     this.start();
     this.offFrames = onFrame((f) => {
+      const sp = selfPresence(f);
+      if (sp) this.self = sp;
       if (f.type === 'presence.updated') {
         this.groups = applyPresence(this.groups, f.data.user_id as string, (f.data.status as Presence | null) ?? null);
         return;
@@ -163,6 +176,24 @@ export class HomePage extends LitElement {
       @close-dm=${() => { this.open = null; void this.loadDms(); }}></dm-view>`;
   }
 
+  private async choose(e: Event) {
+    const sel = e.target as HTMLSelectElement;
+    const status = sel.value as Presence;
+    if (this.picking || !PRESENCES.includes(status)) return;
+    this.picking = true;
+    this.error = '';
+    try {
+      await setPresence(status);
+      this.self = { chosen: status, effective: status };
+    } catch (err) {
+      const t = presenceErrorText(err);
+      this.error = t ?? '';
+      this.requestUpdate(); // `live` remet le <select> sur l'état précédent
+    } finally {
+      this.picking = false;
+    }
+  }
+
   private settings(e: Event) {
     e.preventDefault();
     navigate('/settings');
@@ -185,13 +216,18 @@ export class HomePage extends LitElement {
               <span>${groupTitle(g.space, g.members, this.userId)}</span><small>${previewText(this.convs.find((c) => c.conversation_id === g.space.conversation_id)?.last_message ?? null)}</small></button>`)}
         <button class="link" style="align-self:flex-start;margin-top:var(--s2)" @click=${() => { this.open = null; this.creating = true; }}>Nouveau groupe</button>
         <div class="me">
-          <user-avatar .fileId=${this.avatarFileId} .size=${36}></user-avatar>
-          <div class="name">${this.username}</div>
+          <div class="av" aria-hidden="true"><user-avatar .fileId=${this.avatarFileId} .size=${36}></user-avatar><span class="sdot" style="background:${presenceColor(this.self?.effective ?? null)}"></span></div>
+          <div class="who"><div class="name">${this.username}</div><div class="eff" role="status">${this.self ? presenceLabel(this.self.effective) : ''}</div></div>
           <a class="link out" href="/settings" @click=${this.settings}>Mon compte</a>
           <button class="link out" ?disabled=${this.leaving} @click=${this.out}>
             ${this.leaving ? '…' : 'Déconnexion'}
           </button>
         </div>
+        <label class="pick">Mon état
+          <select aria-label="Choisir mon état" ?disabled=${!this.self || this.picking} @change=${this.choose}>
+            ${PRESENCES.map((p) => html`<option value=${p} .selected=${live(p === this.self?.chosen)}>${presenceLabel(p)}</option>`)}
+          </select>
+        </label>
         ${this.error ? html`<div class="alert err" role="alert" style="margin:8px 0 0">${this.error}</div>` : ''}
       </aside>
       <section class="feed">

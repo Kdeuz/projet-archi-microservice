@@ -16,6 +16,7 @@ import {
   requestPasswordReset,
   setFetch,
   setPassword,
+  setPresence,
   setSessionLostHandler,
 } from './api.ts';
 
@@ -408,4 +409,14 @@ test('uploadImage : Blob intact, sans type JSON, sans renouvellement', async () 
   assert.equal(calls.length, 1);
   assert.equal(calls[0].init.body, blob);
   assert.equal((calls[0].init.headers as Record<string, string>)['Content-Type'], undefined);
+});
+
+test('setPresence : PUT /api/identity/me/presence {status}', async () => {
+  let got: { url: string; method?: string; body?: unknown } | null = null;
+  setFetch(async (url, init) => {
+    got = { url: String(url), method: init?.method, body: init?.body };
+    return new Response(null, { status: 204 });
+  });
+  await setPresence('dnd');
+  assert.deepEqual(got, { url: '/api/identity/me/presence', method: 'PUT', body: '{"status":"dnd"}' });
 });
