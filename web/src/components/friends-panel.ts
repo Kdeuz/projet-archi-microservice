@@ -1,7 +1,7 @@
 import { LitElement, css, html, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import {
-  ApiError, NetworkError, acceptRequest, block, blocks, cancelRequest, friendRequests, friends,
+  ApiError, NetworkError, acceptRequest, block, blocks, cancelRequest, friendRequests, friends, openDm,
   refuseRequest, removeFriend, sendFriendRequest, unblock,
   type Block, type Friend, type FriendRequest,
 } from '../lib/api.ts';
@@ -143,6 +143,13 @@ export class FriendsPanel extends LitElement {
     return html`<button class="btn ghost" ?disabled=${this.busy.has(key)} @click=${() => this.act(key, fn, confirmText, kind)}>${label}</button>`;
   }
 
+  private async openMessage(f: Friend) {
+    const { conversation_id } = await openDm(f.user_id);
+    this.dispatchEvent(new CustomEvent('open-dm', {
+      bubbles: true, composed: true, detail: { conversationId: conversation_id, peerName: this.name(f.username) },
+    }));
+  }
+
   private name(u: string | null) {
     return u ?? 'Compte supprimé';
   }
@@ -192,6 +199,7 @@ export class FriendsPanel extends LitElement {
         : html`<ul>${this.friendList.map((f) => html`<li>
             <span class="who">${this.name(f.username)}</span>
             <span class="pres"><span class="dot" aria-hidden="true" style="background:${DOT[f.presence ?? ''] ?? 'transparent'};${f.presence ? '' : 'border:1px solid var(--muted)'}"></span>${presenceLabel(f.presence)}</span>
+            ${this.btn(`m${f.user_id}`, 'Message', () => this.openMessage(f))}
             ${this.btn(`f${f.user_id}`, 'Retirer', () => removeFriend(f.user_id), `Retirer ${this.name(f.username)} de tes amis ?`)}
             ${this.btn(`k${f.user_id}`, 'Bloquer', () => block(f.user_id), `Bloquer ${this.name(f.username)} ?`)}
           </li>`)}</ul>`}

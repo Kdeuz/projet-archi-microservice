@@ -54,8 +54,8 @@ export function setSessionLostHandler(f: () => void): void {
   onSessionLost = f;
 }
 
-async function raw(method: string, url: string, body?: unknown): Promise<Response> {
-  const init: RequestInit = { method, credentials: 'same-origin', headers: {} };
+async function raw(method: string, url: string, body?: unknown, headers: Record<string, string> = {}): Promise<Response> {
+  const init: RequestInit = { method, credentials: 'same-origin', headers: { ...headers } };
   if (body !== undefined) {
     (init.headers as Record<string, string>)['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body);
@@ -100,8 +100,8 @@ function sharedRefresh(): Promise<void> {
   return refreshing;
 }
 
-async function call<T>(method: string, path: string, body?: unknown, retry = true): Promise<T> {
-  let res = await raw(method, path, body);
+async function call<T>(method: string, path: string, body?: unknown, retry = true, headers?: Record<string, string>): Promise<T> {
+  let res = await raw(method, path, body, headers);
   if (res.status === 401 && retry) {
     const err = await toError(res);
     if (err.code === 'unauthenticated') {
@@ -114,7 +114,7 @@ async function call<T>(method: string, path: string, body?: unknown, retry = tru
         }
         throw e;
       }
-      res = await raw(method, path, body);
+      res = await raw(method, path, body, headers);
     } else {
       throw err;
     }
@@ -178,3 +178,45 @@ export const removeFriend = (userId: string) =>
 export const blocks = () => call<{ blocks: Block[] }>('GET', CORE + '/blocks');
 export const block = (userId: string) => call<void>('PUT', `${CORE}/blocks/${encodeURIComponent(userId)}`);
 export const unblock = (userId: string) => call<void>('DELETE', `${CORE}/blocks/${encodeURIComponent(userId)}`);
+
+export interface Message {
+  id: string;
+  conversation_id: string;
+  seq: number;
+  last_change_seq: number;
+  author_id: string | null;
+  state: 'sent' | 'edited' | 'deleted';
+  content: string | null;
+  created_at: string;
+  edited_at: string | null;
+  deleted_at: string | null;
+}
+export interface Conversation {
+  conversation_id: string;
+  kind: string;
+  seq: number;
+  peer: { user_id: string | null; username: string | null; avatar_file_id: string | null };
+  last_message: Message | null;
+}
+
+const conv = (id: string) => `${CORE}/conversations/${encodeURIComponent(id)}`;
+
+export const openDm = (userId: string) => call<{ conversation_id: string }>('POST', CORE + '/dms', { user_id: userId });
+export const conversations = () => call<{ conversations: Conversation[] }>('GET', CORE + '/conversations');
+/** Plus récents d'abord. */
+export const messagesPage = (id: string, beforeSeq?: number) =>
+  call<{ messages: Message[]; seq: number }>(
+    'GET',
+    `${conv(id)}/messages${beforeSeq === undefined ? '' : `?before_seq=${beforeSeq}`}`,
+  );
+export const changes = (id: string, afterSeq: number) =>
+  call<{ seq: number; reset: boolean; messages: Message[] }>('GET', `${conv(id)}/changes?after_seq=${afterSeq}`);
+export const sendMessage = (id: string, content: string, key: string) =>
+  call<Message>('POST', `${conv(id)}/messages`, { content }, true, { 'Idempotency-Key': key });
+export const editMessage = (id: string, messageId: string, content: string) =>
+  call<Message>('PATCH', `${conv(id)}/messages/${encodeURIComponent(messageId)}`, { content });
+export const deleteMessage = (id: string, messageId: string) =>
+  call<void>('DELETE', `${conv(id)}/messages/${encodeURIComponent(messageId)}`);
+export const serverClock = () => call<{ now: string }>('GET', CORE + '/clock');
+export const sendLatencySamples = (samples: { message_id: string; latency_ms: number }[]) =>
+  call<void>('POST', CORE + '/latency-samples', { samples });
