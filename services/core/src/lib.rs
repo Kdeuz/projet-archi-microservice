@@ -13,6 +13,7 @@ pub mod delivery;
 pub mod events;
 pub mod exports;
 pub mod friends;
+pub mod invites;
 pub mod members;
 pub mod messages;
 pub mod moderation;
@@ -40,6 +41,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(|| async {}))
         .merge(friends::routes())
+        .merge(invites::routes())
         .merge(blocks::routes())
         .merge(conversations::routes())
         .merge(members::routes())
