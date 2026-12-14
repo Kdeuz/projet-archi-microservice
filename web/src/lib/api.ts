@@ -56,7 +56,9 @@ export function setSessionLostHandler(f: () => void): void {
 
 async function raw(method: string, url: string, body?: unknown, headers: Record<string, string> = {}): Promise<Response> {
   const init: RequestInit = { method, credentials: 'same-origin', headers: { ...headers } };
-  if (body !== undefined) {
+  if (body instanceof Blob) {
+    init.body = body;
+  } else if (body !== undefined) {
     (init.headers as Record<string, string>)['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body);
   }
@@ -264,3 +266,36 @@ export const spaceMembers = (spaceId: string) =>
 export const markRead = (id: string, seq: number) => call<void>('PUT', `${conv(id)}/read-marker`, { seq });
 export const removeMessage = (id: string, messageId: string) =>
   call<void>('POST', `${conv(id)}/messages/${encodeURIComponent(messageId)}/removal`);
+
+const sp = (id: string) => `${CORE}/spaces/${encodeURIComponent(id)}`;
+export type ImageSlot = 'icon' | 'background';
+export interface ImageTicket {
+  ticket: string;
+  upload_url: string;
+  expires_at: string;
+}
+
+export const setAddPolicy = (spaceId: string, addPolicy: string) =>
+  call<Space>('PATCH', `${CORE}/groups/${encodeURIComponent(spaceId)}`, { add_policy: addPolicy });
+export const transferAdmin = (spaceId: string, userId: string) =>
+  call<Space>('PUT', `${CORE}/groups/${encodeURIComponent(spaceId)}/admin`, { user_id: userId });
+export const updateSpace = (
+  spaceId: string,
+  patch: { name?: string | null; icon_file_id?: string | null; background_file_id?: string | null },
+) => call<Space>('PATCH', sp(spaceId), patch);
+export const imageTicket = (spaceId: string, slot: ImageSlot) =>
+  call<ImageTicket>('POST', `${sp(spaceId)}/image-upload-tickets`, { slot });
+/** Le billet authentifie l'envoi : pas de renouvellement de session. */
+export const uploadImage = (url: string, blob: Blob) => call<{ file_id: string }>('POST', url, blob, false);
+export const addMember = (spaceId: string, userId: string) =>
+  call<Member>('POST', `${sp(spaceId)}/members`, { user_id: userId });
+export const excludeMember = (spaceId: string, userId: string) =>
+  call<void>('DELETE', `${sp(spaceId)}/members/${encodeURIComponent(userId)}`);
+export const leaveSpace = (spaceId: string, successorId?: string) =>
+  call<void>(
+    'DELETE',
+    `${sp(spaceId)}/members/me${successorId ? `?successor_id=${encodeURIComponent(successorId)}` : ''}`,
+  );
+export const setNickname = (spaceId: string, userId: string, nickname: string | null) =>
+  call<Member>('PUT', `${sp(spaceId)}/members/${encodeURIComponent(userId)}/nickname`, { nickname });
+export const spaceImageUrl = (fileId: string) => `/api/media/space-images/${encodeURIComponent(fileId)}`;

@@ -1,7 +1,7 @@
 import { LitElement, css, html, nothing, type PropertyValues } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import {
-  ApiError, NetworkError, changes, deleteMessage, editMessage, markRead, messagesPage, removeMessage, sendMessage,
+  ApiError, NetworkError, changes, deleteMessage, editMessage, markRead, messagesPage, removeMessage, sendMessage, spaceImageUrl,
   type Member, type Message, type ReadMarker, type Space,
 } from '../lib/api.ts';
 import { activeTypers, authorLabel, bumpMarker, memberName, readDue, seenBy, typingDue, typingText } from '../lib/group.ts';
@@ -9,6 +9,7 @@ import { merge, messageErrorText, seenId, seqAction } from '../lib/dm.ts';
 import { NETWORK_TEXT } from '../lib/friends.ts';
 import { onFrame, sendFrame } from '../lib/live.ts';
 import { sharedStyles } from '../styles/shared.ts';
+import './group-panel.ts';
 
 const PAGE = 50;
 const POLL_MS = 60_000;
@@ -27,7 +28,8 @@ export class DmView extends LitElement {
     css`
       :host { text-align: left; color: var(--text); width: 100%; max-width: 720px; display: flex; flex-direction: column; height: calc(100vh - 2 * var(--s5)); }
       header { display: flex; align-items: center; gap: var(--s3); margin-bottom: var(--s3); }
-      header h2 { margin: 0; font-size: 18px; }
+      header h2 { margin: 0; font-size: 18px; flex: 1; }
+      header img { width: 32px; height: 32px; border-radius: 9999px; object-fit: cover; }
       .btn.small { width: auto; height: 32px; margin: 0; padding: 0 var(--s3); font-size: 13px; }
       .list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: var(--s2); }
       .msg { background: var(--surface); border-radius: var(--r-md); padding: var(--s2) var(--s3); }
@@ -58,6 +60,7 @@ export class DmView extends LitElement {
   @state() private error = '';
   @state() private text = '';
   @state() private sending = false;
+  @state() private panel = false;
 
   private pos = new Map<string, number>();
   private typers = new Map<string, number>();
@@ -118,6 +121,7 @@ export class DmView extends LitElement {
 
   protected willUpdate(changed: PropertyValues) {
     if (changed.has('conversationId')) {
+      this.panel = false;
       this.messages = [];
       this.v = 0;
       this.key = null;
@@ -140,7 +144,7 @@ export class DmView extends LitElement {
 
   /** Marque lu jusqu'à V : onglet visible, V plus grand que le dernier envoi. */
   private read = () => {
-    if (!this.conversationId) return;
+    if (!this.conversationId || this.panel) return;
     const v = this.v;
     if (!readDue(document.visibilityState === 'visible', v, this.lastRead)) return;
     const prev = this.lastRead;
@@ -295,7 +299,7 @@ export class DmView extends LitElement {
     const mine = m.author_id === this.myId;
     const g = this.group;
     const author = authorLabel(m, this.myId, g?.members ?? null);
-    const seen = g ? seenBy(this.pos, m) : 0;
+    const seen = g ? seenBy(this.pos, m, new Set(g.members.map((x) => x.user_id))) : 0;
     const label = removed ? "Message retiré par l'admin" : 'Message supprimé';
     return html`<div class="msg ${mine ? 'mine' : ''}">
       ${author !== null ? html`<div class="author">${author}</div>` : nothing}
@@ -315,17 +319,30 @@ export class DmView extends LitElement {
   }
 
   render() {
-    const seenMsg = this.group ? null : seenId(this.messages, this.pos, this.myId);
+    const g = this.group;
+    const bg = g?.space.background_file_id;
+    const icon = g?.space.icon_file_id;
     return html`
       <header>
         <button class="btn ghost small" @click=${() => this.dispatchEvent(new CustomEvent('close-dm', { bubbles: true, composed: true }))}>Retour</button>
+        ${icon ? html`<img src=${spaceImageUrl(icon)} alt="" />` : nothing}
         <h2>${this.peerName}</h2>
+        ${g ? html`<button class="btn ghost small" @click=${() => { this.panel = !this.panel; this.lastId = ''; }}>${this.panel ? 'Discussion' : 'Membres'}</button>` : nothing}
       </header>
+      ${g && this.panel
+        ? html`<group-panel .group=${g} .myId=${this.myId}></group-panel>`
+        : this.renderChat(bg)}
+    `;
+  }
+
+  private renderChat(bg: string | null | undefined) {
+    const seenMsg = this.group ? null : seenId(this.messages, this.pos, this.myId);
+    return html`
       ${this.loadError
         ? html`<div class="alert err" role="alert">${this.loadError}
             <button class="btn ghost small" style="margin-top:8px" @click=${() => (this.messages.length ? this.older() : this.loadLast())}>Réessayer</button></div>`
         : nothing}
-      <div class="list">
+      <div class="list" style=${bg ? `background-image:url(${spaceImageUrl(bg)});background-size:cover;background-position:center` : ''}>
         ${this.loading ? html`<p role="status"><span class="spin big"></span> Chargement…</p>` : nothing}
         ${this.hasMore ? html`<button class="btn ghost small" style="align-self:center" @click=${this.older}>Messages plus anciens</button>` : nothing}
         ${this.messages.map((m) => this.row(m, seenMsg))}
