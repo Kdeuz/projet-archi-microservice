@@ -25,7 +25,7 @@ use crate::{
     },
     delivery::Deliveries,
     moderation::Verdict,
-    profiles, spaces,
+    permissions, profiles,
     state::AppState,
 };
 
@@ -359,7 +359,7 @@ async fn remove(
         return Err(Problem::new(ProblemCode::PermissionDenied));
     };
     let mut tx = begin(&state, &access).await?;
-    spaces::require_admin(&mut tx, space_id, access.me).await?;
+    permissions::require(&mut tx, space_id, access.me, "manage_messages").await?;
     let (id, _author, message_state) = lock_message(&mut tx, &access, &message_id).await?;
     if message_state == "removed" {
         return Ok(StatusCode::NO_CONTENT);

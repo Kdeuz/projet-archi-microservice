@@ -26,9 +26,7 @@ use crate::{
     permissions,
     presence::{self, Status},
     profiles,
-    spaces::{
-        lock_space, member_ids, parse_space_id, push_space_updated, require_admin, require_manager,
-    },
+    spaces::{lock_space, member_ids, parse_space_id, push_space_updated, require_manager},
     state::AppState,
     ts,
 };
@@ -173,19 +171,7 @@ async fn add_member(
         .fetch_one(&mut *tx)
         .await
         .map_err(internal)?;
-    if is_server {
-        permissions::require(&mut tx, space_id, me, "invite_members").await?;
-    } else {
-        let (admin, policy): (Uuid, String) =
-            sqlx::query_as("SELECT admin_id, add_policy FROM groups WHERE space_id = $1")
-                .bind(space_id)
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(internal)?;
-        if policy == "admin_only" && admin != me {
-            return Err(Problem::new(ProblemCode::PermissionDenied));
-        }
-    }
+    permissions::require(&mut tx, space_id, me, "invite_members").await?;
     // Même ordre que `create_group` : verrou de paire, copie de l'acteur, copie de la cible.
     Pair::new(me, target).lock(&mut tx).await?;
     profiles::lock_actor(&mut tx, me).await?;
@@ -459,10 +445,14 @@ async fn exclude(
     if target == Ok(me) {
         return Err(Problem::new(ProblemCode::CannotTargetSelf));
     }
-    require_admin(&mut tx, space_id, me).await?;
+    let actor = permissions::require(&mut tx, space_id, me, "kick_members").await?;
     let target = target.map_err(|_| not_found())?;
     if !is_member(&mut tx, space_id, target).await? {
         return Err(not_found());
+    }
+    let target_rights = permissions::effective(&mut tx, space_id, target).await?;
+    if !permissions::Rank::acts_on(actor.rank, target_rights.rank) {
+        return Err(Problem::new(ProblemCode::PermissionDenied));
     }
     sqlx::query("DELETE FROM members WHERE space_id = $1 AND user_id = $2")
         .bind(space_id)

@@ -941,11 +941,6 @@ async fn groups_answer_404_to_role_and_permission_routes(pool: PgPool) {
             format!("/spaces/{s}/members/{}/roles", g.b),
             Some(json!({ "role_ids": [] })),
         ),
-        (
-            "PUT",
-            format!("/spaces/{s}/members/{}/permissions", g.b),
-            Some(json!({ "permissions": [] })),
-        ),
     ] {
         let r = core.call(method, &path, g.a, body).await;
         assert_eq!(problem(&r), missing(), "{method} {path}");

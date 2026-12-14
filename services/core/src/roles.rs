@@ -607,7 +607,8 @@ async fn set_member_roles(
     Ok(Json(member))
 }
 
-/// `PUT /spaces/{space_id}/members/{user_id}/permissions` : serveur seulement ici.
+/// `PUT /spaces/{space_id}/members/{user_id}/permissions` : serveur (`manage_roles`) ou groupe
+/// (admin seul, sans `manage_roles` ni `manage_webhooks`).
 async fn set_member_permissions(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -615,10 +616,35 @@ async fn set_member_permissions(
     body: Bytes,
 ) -> Result<Json<Value>, Problem> {
     let me = auth.user_id;
-    let (mut tx, space_id) = begin(&state, &raw, me).await?;
-    let (actor, target) = target_member(&mut tx, space_id, me, &target_raw).await?;
+    let space_id = parse_space_id(&raw)?;
+    let mut tx = state.pool.begin().await.map_err(internal)?;
+    lock_space(&mut tx, space_id, me).await?;
+    let (actor, target) = if is_server(&mut tx, space_id).await? {
+        target_member(&mut tx, space_id, me, &target_raw).await?
+    } else {
+        let target: Result<Uuid, _> = target_raw.parse();
+        if target == Ok(me) {
+            return Err(Problem::new(ProblemCode::CannotTargetSelf));
+        }
+        let actor = permissions::effective(&mut tx, space_id, me).await?;
+        if actor.rank != Rank::Top {
+            return Err(denied());
+        }
+        let target = target.map_err(|_| not_found())?;
+        if !is_member(&mut tx, space_id, target).await? {
+            return Err(not_found());
+        }
+        (actor, target)
+    };
     let body: PermissionsBody = parse_body(&body)?;
     let granted = permissions::parse(&body.permissions, "permissions")?;
+    if !is_server(&mut tx, space_id).await?
+        && granted
+            .iter()
+            .any(|p| p == "manage_roles" || p == "manage_webhooks")
+    {
+        return Err(validation("permissions"));
+    }
     let current: Vec<String> =
         sqlx::query_scalar("SELECT permissions FROM members WHERE space_id = $1 AND user_id = $2")
             .bind(space_id)
