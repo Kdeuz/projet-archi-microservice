@@ -161,15 +161,14 @@ pub async fn update_space(
         )
         .await?;
     }
-    let space = space_json(&mut tx, &[space_id])
+    let space = space_json(&mut tx, &[space_id], me)
         .await?
         .pop()
         .ok_or_else(not_found)?;
     let users = member_ids(&mut tx, space_id).await?;
-    tx.commit().await.map_err(internal)?;
-
     let mut deliveries = Deliveries::default();
-    push_space_updated(&mut deliveries, &users, &space);
+    push_space_updated(&mut tx, &mut deliveries, space_id, &users).await?;
+    tx.commit().await.map_err(internal)?;
     deliveries.publish(&state.nats).await;
     Ok(Json(space))
 }

@@ -105,7 +105,19 @@ async fn creation_stores_everything_and_notifies_every_member(pool: PgPool) {
     for u in [a, b, c] {
         let f = frames.next(u).await;
         assert_eq!(f["type"], json!("space.updated"));
-        assert_eq!(f["data"]["space"], r.body);
+        assert_eq!(without_rights(&f["data"]["space"]), without_rights(&r.body));
+        let admin = u == a;
+        assert_eq!(
+            f["data"]["space"]["my_permissions"]
+                .as_array()
+                .unwrap()
+                .len(),
+            if admin { 8 } else { 0 }
+        );
+        assert_eq!(
+            f["data"]["space"]["my_rank"],
+            if admin { Value::Null } else { json!(0) }
+        );
     }
     let r = create(&core, a, json!({ "member_ids": [b] })).await;
     assert_eq!(r.body["name"], Value::Null);

@@ -123,14 +123,13 @@ async fn create_server(
     .execute(&mut *tx)
     .await
     .map_err(internal)?;
-    let space = space_json(&mut tx, &[space_id])
+    let space = space_json(&mut tx, &[space_id], me)
         .await?
         .pop()
         .ok_or_else(|| Problem::internal("espace créé introuvable"))?;
-    tx.commit().await.map_err(internal)?;
-
     let mut deliveries = Deliveries::default();
-    deliveries.push(me, "space.updated", json!({ "space": space }));
+    push_space_updated(&mut tx, &mut deliveries, space_id, &[me]).await?;
+    tx.commit().await.map_err(internal)?;
     deliveries.publish(&state.nats).await;
     Ok((StatusCode::CREATED, Json(space)).into_response())
 }
@@ -565,7 +564,7 @@ struct LayoutBody {
     channels: Vec<LayoutChannel>,
 }
 
-fn same_set(mut current: Vec<Uuid>, mut given: Vec<Uuid>) -> bool {
+pub(crate) fn same_set(mut current: Vec<Uuid>, mut given: Vec<Uuid>) -> bool {
     current.sort();
     given.sort();
     current == given
@@ -693,7 +692,7 @@ async fn transfer_owner(
     }
     if target == me {
         // Déjà propriétaire : rien à écrire, rien à livrer.
-        let space = space_json(&mut tx, &[space_id])
+        let space = space_json(&mut tx, &[space_id], me)
             .await?
             .pop()
             .ok_or_else(not_found)?;
@@ -714,15 +713,14 @@ async fn transfer_owner(
         None,
     )
     .await?;
-    let space = space_json(&mut tx, &[space_id])
+    let space = space_json(&mut tx, &[space_id], me)
         .await?
         .pop()
         .ok_or_else(not_found)?;
     let users = member_ids(&mut tx, space_id).await?;
-    tx.commit().await.map_err(internal)?;
-
     let mut deliveries = Deliveries::default();
-    push_space_updated(&mut deliveries, &users, &space);
+    push_space_updated(&mut tx, &mut deliveries, space_id, &users).await?;
+    tx.commit().await.map_err(internal)?;
     deliveries.publish(&state.nats).await;
     Ok(Json(space))
 }

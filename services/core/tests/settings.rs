@@ -59,7 +59,19 @@ async fn name_is_trimmed_cleared_and_delivered_to_every_member(pool: PgPool) {
     for u in [t.a, t.b, t.c] {
         let f = frames.next(u).await;
         assert_eq!(f["type"], json!("space.updated"));
-        assert_eq!(f["data"]["space"], r.body);
+        assert_eq!(without_rights(&f["data"]["space"]), without_rights(&r.body));
+        let admin = u == t.a;
+        assert_eq!(
+            f["data"]["space"]["my_permissions"]
+                .as_array()
+                .unwrap()
+                .len(),
+            if admin { 8 } else { 0 }
+        );
+        assert_eq!(
+            f["data"]["space"]["my_rank"],
+            if admin { Value::Null } else { json!(0) }
+        );
     }
     let r = patch(&core, t.a, t.space, json!({ "name": null })).await;
     assert_eq!(r.status, StatusCode::OK);
@@ -111,7 +123,15 @@ async fn images_are_stored_kept_by_a_name_only_patch_and_released_on_replace_or_
     for u in [t.a, t.b, t.c] {
         let fr = frames.next(u).await;
         assert_eq!(fr["type"], json!("space.updated"));
-        assert_eq!(fr["data"]["space"], r.body);
+        assert_eq!(
+            without_rights(&fr["data"]["space"]),
+            without_rights(&r.body)
+        );
+        let admin = u == t.a;
+        assert_eq!(
+            fr["data"]["space"]["my_rank"],
+            if admin { Value::Null } else { json!(0) }
+        );
     }
     assert_eq!(
         (r.status, &r.body["icon_file_id"]),

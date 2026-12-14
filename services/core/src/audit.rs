@@ -3,6 +3,7 @@
 //! d'utilisateur.
 
 use common::Problem;
+use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -17,9 +18,32 @@ pub(crate) async fn record(
     target_user_id: Option<Uuid>,
     target_message_id: Option<Uuid>,
 ) -> Result<(), Problem> {
+    record_details(
+        conn,
+        space_id,
+        actor_id,
+        action,
+        target_user_id,
+        target_message_id,
+        json!({}),
+    )
+    .await
+}
+
+/// Comme `record`, avec `details` (identifiants de rôle, noms de droit ; jamais de nom ni
+/// d'identifiant d'utilisateur).
+pub(crate) async fn record_details(
+    conn: &mut PgConnection,
+    space_id: Uuid,
+    actor_id: Uuid,
+    action: &str,
+    target_user_id: Option<Uuid>,
+    target_message_id: Option<Uuid>,
+    details: Value,
+) -> Result<(), Problem> {
     sqlx::query(
-        "INSERT INTO audit_log (id, space_id, actor_kind, actor_id, action, target_user_id, target_message_id) \
-         VALUES ($1, $2, 'user', $3, $4, $5, $6)",
+        "INSERT INTO audit_log (id, space_id, actor_kind, actor_id, action, target_user_id, target_message_id, details) \
+         VALUES ($1, $2, 'user', $3, $4, $5, $6, $7)",
     )
     .bind(Uuid::now_v7())
     .bind(space_id)
@@ -27,6 +51,7 @@ pub(crate) async fn record(
     .bind(action)
     .bind(target_user_id)
     .bind(target_message_id)
+    .bind(details)
     .execute(conn)
     .await
     .map_err(internal)?;
