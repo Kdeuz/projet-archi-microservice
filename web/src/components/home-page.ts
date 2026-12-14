@@ -27,11 +27,13 @@ export class HomePage extends LitElement {
       .rail i:first-child { background: var(--accent); }
       .side { background: #202225; padding: var(--s4); display: flex; flex-direction: column; }
       .side img { height: 28px; width: auto; align-self: flex-start; margin-bottom: var(--s4); }
-      .me { margin-top: auto; display: flex; align-items: center; gap: 10px; background: #18191c; border-radius: var(--r-md); padding: var(--s2); }
+      .me { margin-top: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; background: #18191c; border-radius: var(--r-md); padding: var(--s2); }
+      .acts { flex-basis: 100%; display: flex; justify-content: space-between; }
       .av { position: relative; flex: none; width: 36px; height: 36px; line-height: 0; }
       .sdot { position: absolute; right: -2px; bottom: -2px; width: 12px; height: 12px; border-radius: 9999px; border: 2px solid #18191c; box-sizing: border-box; }
       .who { flex: 1; min-width: 0; }
-      .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+      .name, .eff { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .name { font-weight: 600; }
       .eff { color: var(--muted); font-size: 12px; }
       .pick { margin-top: var(--s2); display: flex; align-items: center; justify-content: space-between; gap: var(--s2); font-size: 13px; color: var(--muted); }
       .pick select { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--s2); font: inherit; min-width: 0; }
@@ -218,10 +220,12 @@ export class HomePage extends LitElement {
         <div class="me">
           <div class="av" aria-hidden="true"><user-avatar .fileId=${this.avatarFileId} .size=${36}></user-avatar><span class="sdot" style="background:${presenceColor(this.self?.effective ?? null)}"></span></div>
           <div class="who"><div class="name">${this.username}</div><div class="eff" role="status">${this.self ? presenceLabel(this.self.effective) : ''}</div></div>
-          <a class="link out" href="/settings" @click=${this.settings}>Mon compte</a>
-          <button class="link out" ?disabled=${this.leaving} @click=${this.out}>
-            ${this.leaving ? '…' : 'Déconnexion'}
-          </button>
+          <div class="acts">
+            <a class="link out" href="/settings" @click=${this.settings}>Mon compte</a>
+            <button class="link out" ?disabled=${this.leaving} @click=${this.out}>
+              ${this.leaving ? '…' : 'Déconnexion'}
+            </button>
+          </div>
         </div>
         <label class="pick">Mon état
           <select aria-label="Choisir mon état" ?disabled=${!this.self || this.picking} @change=${this.choose}>
