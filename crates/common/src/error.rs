@@ -44,6 +44,7 @@ pub enum ProblemCode {
     SpaceFull,
     ServerLimitReached,
     OwnerCannotLeave,
+    InviteExpired,
 }
 
 impl ProblemCode {
@@ -84,6 +85,7 @@ impl ProblemCode {
             Self::SpaceFull => "space_full",
             Self::ServerLimitReached => "server_limit_reached",
             Self::OwnerCannotLeave => "owner_cannot_leave",
+            Self::InviteExpired => "invite_expired",
         }
     }
 
@@ -117,7 +119,7 @@ impl ProblemCode {
             | Self::MemberAddRefused
             | Self::PermissionDenied => StatusCode::FORBIDDEN,
             Self::IdempotencyKeyRequired => StatusCode::BAD_REQUEST,
-            Self::LinkInvalid | Self::ExportUnavailable => StatusCode::GONE,
+            Self::LinkInvalid | Self::ExportUnavailable | Self::InviteExpired => StatusCode::GONE,
             Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
             Self::FileTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::UnsupportedType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
@@ -162,6 +164,7 @@ impl ProblemCode {
             Self::SpaceFull => "Space full",
             Self::ServerLimitReached => "Server limit reached",
             Self::OwnerCannotLeave => "Owner cannot leave",
+            Self::InviteExpired => "Invite expired",
         }
     }
 }

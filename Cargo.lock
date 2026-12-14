@@ -338,6 +338,7 @@ dependencies = [
  "governor",
  "http-body-util",
  "jsonwebtoken",
+ "rand 0.10.4",
  "serde",
  "serde_json",
  "sqlx",
