@@ -1,0 +1,206 @@
+# Contracts owned by epic E05 (permissions and manual moderation).
+# Companion of arch-epic-droits-et-moderation-manuelle.md. Extends the E04 contract
+# (../../epic-serveurs-et-salons/arch-epic-serveurs-et-salons/contract.yaml), the E03 contract
+# (../../epic-groupes-prives/arch-epic-groupes-prives/contract.yaml) and the E02 contract
+# (../../epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml):
+# envelope, error format, space, member, channel, message routes and client rules are defined there.
+# Field names are snake_case, dates are RFC 3339 UTC, ids are UUIDv7.
+version: 1
+status: final
+
+permissions:                     # AD-58; core rejects any other value (CHECK on every text[] of permissions)
+  invite_members: "create an invite link; add a friend to the space"
+  mute_members: "mute and unmute a member"
+  kick_members: "exclude a member"
+  ban_members: "ban, unban, list bans"
+  manage_messages: "remove a message; read and decide alerts of the channels the holder reads"
+  view_audit_log: "read the audit log of the space"
+  manage_roles: "server only: create, edit, delete and assign roles; grant own permissions to a member"
+  manage_webhooks: "server only: used by E10"
+  effective:
+    server_owner: "every permission, rank top"
+    server_member: "default_permissions ∪ permissions of its roles ∪ its own permissions; rank = highest position of its roles; without role, 1 with any own permission, 0 otherwise; default_permissions give no rank"
+    group_admin: "every permission, rank top"
+    group_member: "its own permissions, plus invite_members when add_policy = all_members; rank 1 with any own permission, 0 otherwise"
+  hierarchy:                     # AD-59
+    - "an actor acts on a target member when the actor is top, or the actor rank is strictly above the target rank; a top target is never reached"
+    - "an actor edits, assigns or deletes a role whose position is strictly below the actor rank"
+    - "an actor grants only permissions it holds, to a role or to a member"
+    - "applies to mute, kick, ban, roles of a member, own permissions of a member; not to message removal"
+
+errors:                          # added to ProblemCode in crates/common
+  codes:
+    member_muted: 403            # the muted member creates or edits a message; body carries muted_until
+    banned: 403                  # a banned user joins by invite, or is added to a server or a group
+    roles_full: 409              # server_max_roles reached
+    roles_outdated: 409          # PUT /roles/order does not list every current role exactly once
+    alert_closed: 409            # decision on an alert that is no longer open
+    # permission_denied (403): missing permission, or target at or above the actor rank (E03 code)
+    # not_found (404): non-member, or private channel the caller does not read, checked before any other rule (INV-2)
+    # cannot_target_self (422): sanction of oneself, report of one's own message
+    # message_deleted, message_removed (409): report of a deleted or removed message (E02, E03 codes)
+
+limits:                          # configuration defaults, environment variables
+  server_max_roles: 50           # roles per server
+  role_name: { min: 1, max: 100 }         # Unicode scalar values, trimmed, no control characters, not unique
+  default_permissions: [invite_members]   # value of servers.default_permissions for every server, E04 rule kept
+  mute_duration_seconds: { allowed: [300, 3600, 21600, 86400, 604800] }   # product owner 2026-12-14
+  audit_log_page: { default: 50, max: 100 }
+  alerts_page: { default: 50, max: 100 }
+
+http:
+  core:                          # prefix /api/core; every route needs the access token
+    - { method: GET, path: "/servers/{space_id}/roles",
+        responses: { 200: { roles: [role] }, 404: not_found } }                              # any member
+    - { method: POST, path: "/servers/{space_id}/roles", body: { name: string, permissions: "[permission]" },
+        responses: { 201: role, 403: permission_denied, 404: not_found, 409: roles_full, 422: validation_failed } }   # manage_roles; position 1, others shift up; audit role.created
+    - { method: PATCH, path: "/servers/{space_id}/roles/{role_id}", body: { name: "string, optional", permissions: "[permission], optional" },
+        responses: { 200: role, 403: permission_denied, 404: not_found, 422: validation_failed } }   # manage_roles and hierarchy; audit role.updated
+    - { method: DELETE, path: "/servers/{space_id}/roles/{role_id}",
+        responses: { 204: "role deleted, removed from every member and private channel", 403: permission_denied, 404: not_found } }   # manage_roles and hierarchy; audit role.deleted
+    - { method: PUT, path: "/servers/{space_id}/roles/order", body: { role_ids: "[uuid], every role once, lowest first" },
+        responses: { 200: { roles: [role] }, 403: permission_denied, 404: not_found, 409: roles_outdated } }   # owner only; audit roles.reordered
+    - { method: PATCH, path: "/servers/{space_id}/default-permissions", body: { permissions: "[permission]" },
+        responses: { 200: space, 403: permission_denied, 404: not_found, 422: validation_failed } }   # owner only; audit server.permissions_changed
+    - { method: PUT, path: "/spaces/{space_id}/members/{user_id}/roles", body: { role_ids: "[uuid]" },
+        responses: { 200: member, 403: permission_denied, 404: "not_found, also for a group or a non-member", 422: "validation_failed: a role of another server; cannot_target_self" } }   # manage_roles and hierarchy on target and on each added or removed role; audit member.roles_changed
+    - { method: PUT, path: "/spaces/{space_id}/members/{user_id}/permissions", body: { permissions: "[permission]" },
+        responses: { 200: member, 403: permission_denied, 404: not_found, 422: "validation_failed: manage_roles or manage_webhooks in a group; cannot_target_self" } }   # server: manage_roles and hierarchy; group: admin only; audit member.permissions_changed
+    - { method: PUT, path: "/servers/{space_id}/channels/{conversation_id}/access", body: { private: bool, role_ids: "[uuid], ignored when private is false" },
+        responses: { 200: channel, 403: permission_denied, 404: not_found, 422: "validation_failed: a role of another server" } }   # owner only; audit channel.access_changed
+    - { method: PUT, path: "/spaces/{space_id}/members/{user_id}/mute", body: { duration_seconds: int },
+        responses: { 200: member, 403: permission_denied, 404: not_found, 422: [validation_failed, cannot_target_self] } }   # mute_members and hierarchy; a new mute replaces the current end; audit member.muted
+    - { method: DELETE, path: "/spaces/{space_id}/members/{user_id}/mute",
+        responses: { 204: "unmuted; idempotent, no audit row when not muted", 403: permission_denied, 404: not_found } }   # mute_members and hierarchy; audit member.unmuted
+    - { method: GET, path: "/spaces/{space_id}/bans",
+        responses: { 200: { bans: "[{ user_id: uuid, username: string | null, created_at: datetime }]" }, 403: permission_denied, 404: not_found } }   # ban_members
+    - { method: PUT, path: "/spaces/{space_id}/bans/{user_id}",
+        responses: { 204: "banned; a member is removed first; any user_id, member or not; idempotent", 403: permission_denied, 404: "not_found: caller not a member", 422: cannot_target_self } }   # ban_members and hierarchy (a non-member has rank 0); audit member.banned
+    - { method: DELETE, path: "/spaces/{space_id}/bans/{user_id}",
+        responses: { 204: "unbanned; idempotent", 403: permission_denied, 404: not_found } }   # ban_members; audit member.unbanned
+    - { method: POST, path: "/conversations/{conversation_id}/messages/{message_id}/reports",
+        responses: { 201: "alert opened or reporter attached", 200: "already reported by the caller, no write", 404: "not_found, also for a dm or a channel the caller does not read",
+                     409: [message_deleted, message_removed], 422: cannot_target_self } }   # any member who reads the message
+    - { method: GET, path: "/spaces/{space_id}/alerts", query: { status: "open | confirmed | rejected, default open", before: "alert_id, optional", limit: "int, optional" },
+        responses: { 200: { alerts: [alert] }, 403: permission_denied, 404: not_found } }   # manage_messages; server: only alerts of channels the caller reads; group: every alert of the group; newest first
+    - { method: GET, path: "/spaces/{space_id}/alerts/{alert_id}",
+        responses: { 200: alert, 403: permission_denied, 404: "not_found, also for a channel the caller does not read" } }
+    - { method: POST, path: "/spaces/{space_id}/alerts/{alert_id}/confirm",
+        responses: { 204: "alert confirmed; message removed when sent, edited or in_review", 403: permission_denied, 404: not_found, 409: alert_closed, 422: "cannot_target_self: alert of the caller's own message" } }   # audit message.removed and alert.confirmed
+    - { method: POST, path: "/spaces/{space_id}/alerts/{alert_id}/reject",
+        responses: { 204: "alert rejected; message unchanged in E05", 403: permission_denied, 404: not_found, 409: alert_closed, 422: "cannot_target_self: alert of the caller's own message" } }   # audit alert.rejected
+    - { method: GET, path: "/spaces/{space_id}/audit-log", query: { before: "audit row id, optional", limit: "int, optional" },
+        responses: { 200: { entries: [audit_entry] }, 403: permission_denied, 404: not_found, 422: "validation_failed: limit outside 1 to 100" } }   # view_audit_log; newest first
+  changed_by_e05:                # E02, E03 and E04 routes, new behavior
+    - "every privileged route: permissions::effective under the space lock it already takes (AD-58)"
+    - "POST /servers/{id}/invites: invite_members (default_permissions keeps it for every member)"
+    - "GET and DELETE /servers/{id}/invites...: unchanged, owner sees and revokes every link, creator its own"
+    - "POST /spaces/{id}/members on a server: invite_members; on a group: invite_members (add_policy all_members gives it to every member); 403 banned for a banned target"
+    - "POST /invites/{code}/accept: 403 banned after the membership check, before the invite validity; no use counted"
+    - "DELETE /spaces/{id}/members/{user_id}: kick_members and hierarchy, server and group"
+    - "POST /conversations/{id}/messages/{message_id}/removal: manage_messages, server channel and group"
+    - "POST and PATCH /conversations/{id}/messages...: 403 member_muted while muted_until is in the future"
+    - "every route of a private channel: 404 not_found for a member who does not read it"
+    - "GET /servers/{id}/channels: only the channels the caller reads"
+    - "GET /spaces, GET /spaces/{id}: space carries my_permissions and my_rank"
+    - "GET /spaces/{id}/members: member carries role_ids, permissions, muted_until"
+
+internal:                        # module alerts of core, offered to E09 (AD-63); every function runs in the caller's transaction
+  open:
+    input: { space_id: uuid, conversation_id: uuid, message_id: uuid, source: "report | classifier", reason: "report | score | no_verdict", classes: "[string], empty for no_verdict and report", max_score: "real | null", model_version: "string | null", reporter_id: "uuid | null, report only" }
+    rule: "returns the open alert of the message when one exists, else inserts one; attaches reporter_id when given; E09 writes alert.opened itself (actor_kind system)"
+  attach_late_score:
+    input: { message_id: uuid, classes: "[string]", max_score: real, model_version: string }
+    rule: "sets the score on the open alert of reason no_verdict of the message; no open alert: no write"
+  confirm:
+    input: { alert_id: uuid, actor_id: uuid }
+    rule: "alert must be open, else alert_closed; removes a sent, edited or in_review message by the AD-41 path; writes message.removed then alert.confirmed"
+  reject:
+    input: { alert_id: uuid, actor_id: uuid }
+    rule: "alert must be open, else alert_closed; leaves the message unchanged in E05; E09 restores an in_review message to its state before review; writes alert.rejected"
+
+types:
+  role: { role_id: uuid, space_id: uuid, name: string, position: int, permissions: "[permission]" }
+  space:                         # E03 and E04 type, extended
+    my_permissions: "[permission]"   # effective permissions of the caller
+    my_rank: "int | null"            # null: top (owner or admin)
+    server: { owner_id: uuid, default_permissions: "[permission]" }
+  member:                        # E03 and E04 type, extended
+    role_ids: "[uuid]"           # always empty in a group
+    permissions: "[permission]"  # own permissions
+    muted_until: "datetime | null"   # null or past: not muted
+  channel:                       # E04 type, extended
+    private: bool
+    role_ids: "[uuid]"           # roles that read a private channel; empty for a public channel
+  alert:
+    alert_id: uuid
+    space_id: uuid
+    conversation_id: uuid
+    message: "message, content included; null content when deleted or removed"
+    source: "report | classifier"
+    reason: "report | score | no_verdict"
+    classes: "[string]"          # E09
+    max_score: "real | null"     # E09
+    model_version: "string | null"   # E09
+    report_count: int            # reporters are never listed (AD-62)
+    status: "open | confirmed | rejected"
+    opened_at: datetime
+    decided_at: "datetime | null"
+    decided_by: "uuid | null"
+  audit_entry:
+    id: uuid
+    action: audit_action
+    actor_kind: "user | system"  # system from E09
+    actor_id: uuid
+    actor_username: "string | null"     # read from profile_copies at read time; null for a pseudonym
+    target_user_id: "uuid | null"
+    target_username: "string | null"
+    target_message_id: "uuid | null"
+    details: object              # never message text, name or user id (AD-42)
+    created_at: datetime
+
+enums:
+  permission: [invite_members, mute_members, kick_members, ban_members, manage_messages, view_audit_log, manage_roles, manage_webhooks]
+  alert_source: [report, classifier]
+  alert_reason: [report, score, no_verdict]
+  alert_status: [open, confirmed, rejected]
+  audit_action: [message.removed, member.excluded, admin.transferred, owner.transferred,
+                 member.muted, member.unmuted, member.banned, member.unbanned,
+                 member.roles_changed, member.permissions_changed,
+                 role.created, role.updated, role.deleted, roles.reordered,
+                 channel.access_changed, server.permissions_changed,
+                 alert.confirmed, alert.rejected]   # E09 adds message.masked, alert.opened, moderation.settings_changed
+
+audit_details:                   # AD-64; never message text, name or user id
+  member.muted: { duration_seconds: int, muted_until: datetime }
+  member.roles_changed: { added: "[role_id]", removed: "[role_id]" }
+  member.permissions_changed: { permissions: "[permission]" }
+  role.created: { role_id: uuid, permissions: "[permission]" }
+  role.updated: { role_id: uuid, permissions: "[permission]" }
+  role.deleted: { role_id: uuid }
+  channel.access_changed: { conversation_id: uuid, private: bool, role_ids: "[uuid]" }
+  server.permissions_changed: { permissions: "[permission]" }
+  alert.confirmed: { alert_id: uuid, source: alert_source, reason: alert_reason, opened_at: datetime }
+  alert.rejected: { alert_id: uuid, source: alert_source, reason: alert_reason, opened_at: datetime }
+
+websocket:
+  server_to_client:              # added to the E02, E03 and E04 frames
+    server.roles.updated: { space_id: uuid, roles: "[role]" }   # after any role change: to every member
+    alert.updated: { alert: alert }                             # open, report, decision: to holders of manage_messages who read the channel
+  changed_by_e05:
+    - "server.layout.updated: per member, with the channels that member reads only"
+    - "space.updated: carries my_permissions and my_rank; also to each member whose effective permissions change"
+    - "member.updated: carries role_ids, permissions, muted_until; also after a mute, an unmute, a role or permission change"
+    - "member.left then space.removed: also after a kick or a ban in a server; no later delivery of that space to the removed user"
+    - "typing.started: dropped for a muted member; in a private channel, to members who read it"
+  client_rules:
+    - "hide an action the caller lacks in my_permissions; core still decides (INV-1)"
+    - "on server.layout.updated without a channel, drop that channel and its messages"
+    - "on 403 member_muted, show the end of the mute from muted_until"
+
+events:
+  # No new JetStream event.
+
+export_parts:                    # appended to identity EXPORT_PARTS
+  core.memberships: "E03 and E04 part; also role names and muted_until (exact columns left to bmad-build)"
+  core.reports: "reports made by the user: message id, conversation id, created_at, alert status"

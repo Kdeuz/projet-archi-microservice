@@ -318,6 +318,7 @@ Les livraisons `member.left` et `space.updated` partent après le commit du cons
 - **Rule:** avec `add_policy = admin_only`, seul l'admin ajoute un membre. Avec `all_members`, tout membre ajoute un membre.
 - **Rule:** chaque membre règle son propre pseudo. L'admin règle le pseudo de tout membre.
 - **Rule:** quand l'admin part, `core` donne le rôle au successeur fourni, sinon au membre le plus ancien. Le départ du dernier membre supprime le groupe.
+- **Rule:** amendée par AD-58 de l'[arch-epic de E05](../../epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle.md) le 2026-12-14 : un membre qui détient le droit exclut ou retire aussi ; l'admin accorde les droits en propre.
 - **Why:** règles du porteur du produit du 2026-12-11. E05 remplace ces contrôles par des droits, sans changer `groups.admin_id`.
 
 ### AD-41 — Retrait d'un message par l'état `removed`

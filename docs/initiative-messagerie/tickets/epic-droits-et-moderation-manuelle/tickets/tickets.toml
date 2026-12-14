@@ -1,0 +1,169 @@
+# Stories de l'epic Droits et modération manuelle (E05).
+# L'ordre des tables est l'ordre de construction. Un `id` n'est jamais réutilisé.
+# Règle de découpage : chaque story est backend ou frontend, jamais les deux.
+# Une story frontend dépend de la story backend dont elle consomme le contrat.
+# Deux voies : backend (1 à 6) et frontend (7 et 8). Dans chaque voie, les stories touchent le même code et s'enchaînent.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Backend : rôles et droits dans un serveur"
+description = "Le calcul des droits effectifs et du rang entre dans `core` ; un gestionnaire des rôles crée, règle, supprime et attribue des rôles, le propriétaire les réordonne et règle les droits par défaut, et chaque action respecte la hiérarchie et entre au journal. Créer un lien ou ajouter un ami passe par le droit d'inviter."
+verify = "Par `curl` et `websocat` sur la pile `compose` : A, propriétaire, crée le rôle « modo » avec `kick_members`, l'attribue à B ; chaque membre reçoit `server.roles.updated`, B reçoit `space.updated` avec `my_permissions` et `my_rank` = 1 ; B crée un rôle et reçoit `403 permission_denied` ; A retire `invite_members` des droits par défaut, C crée un lien et reçoit `403`. `cargo test -p core` est vert, dont un `PUT /roles/order` incomplet (`409 roles_outdated`, aucune position changée) et une ligne `role.created` au journal dans la transaction."
+covers = ["E05-REQ-01", "E05-REQ-02", "E05-REQ-04", "E05-REQ-05", "E05-REQ-06", "E05-REQ-07", "E05-REQ-08", "E05-REQ-09", "E05-REQ-10", "E05-REQ-11", "E05-REQ-12", "E05-REQ-13", "E05-REQ-14", "E05-REQ-15", "E05-REQ-16", "E05-REQ-17", "E05-REQ-21", "E05-REQ-22", "E05-REQ-23", "E05-REQ-24", "E05-REQ-25", "E05-REQ-66"]
+invariants = ["INV-1", "INV-2", "INV-8"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle.md",
+  "docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/contract.yaml",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle.md (AD-58, AD-59, AD-64, AD-65)",
+  "architecture — docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/contract.yaml",
+  "architecture — docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/arch-epic-serveurs-et-salons.md (AD-46, AD-48)",
+]
+after = ["4.5", "3.5"]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Backend : droits en propre dans un groupe privé"
+description = "L'admin d'un groupe accorde des droits en propre à un membre, qui exclut, retire ou invite par ce droit ; les contrôles d'admin de E03 passent par le calcul des droits de la story 1, et la règle d'ajout du groupe devient le droit d'inviter."
+verify = "Par `curl` : A, admin d'un groupe, accorde `kick_members` à B ; B reçoit `space.updated` avec `my_rank` = 1 ; B exclut C (rang 0) et reçoit `204` ; B exclut D, qui a aussi un droit en propre, et reçoit `403` ; B accorde un droit et reçoit `403` ; A accorde `manage_roles` et reçoit `422 validation_failed`. `cargo test -p core` est vert, dont les tests de E03 sur l'admin sans changement et une ligne `member.permissions_changed` au journal."
+covers = ["E05-REQ-03", "E05-REQ-64", "E05-REQ-04", "E05-REQ-05", "E05-REQ-09", "E05-REQ-18", "E05-REQ-19", "E05-REQ-20", "E05-REQ-21", "E05-REQ-22", "E05-REQ-24", "E05-REQ-25", "E05-REQ-66"]
+invariants = ["INV-1", "INV-8"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle.md",
+  "docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/contract.yaml",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle.md (AD-58, AD-59)",
+  "architecture — docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/arch-epic-groupes-prives.md (AD-40, AD-41)",
+]
+after = [1]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Backend : salons privés"
+description = "Le propriétaire réserve un salon à des rôles ; seuls le propriétaire et les porteurs de ces rôles le voient, le lisent, y écrivent et en reçoivent les livraisons, et chaque membre reçoit l'organisation filtrée à chaque changement de rôle ou d'accès. Le test de charge de E04 est rejoué à 50 connectés."
+verify = "Par `curl` et `websocat` : A réserve « staff » au rôle « modo » ; B, porteur, écrit et C, sans rôle, ne reçoit aucune `delivery` ; C reçoit `404` sur l'historique, `/changes` et l'envoi ; C reçoit `server.layout.updated` sans « staff » ; A retire « modo » à B, B reçoit l'organisation sans « staff ». `cargo test -p core` est vert. `docker compose run k6` au palier 50 passe le seuil `p(95)<1000` et rapporte l'écart à 300 ms."
+covers = ["E05-REQ-26", "E05-REQ-27", "E05-REQ-28", "E05-REQ-29", "E05-REQ-30", "E05-REQ-31", "E05-REQ-32", "E05-REQ-33", "E05-REQ-66"]
+okrs = ["OKR-1"]
+invariants = ["INV-1", "INV-2", "INV-8"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle.md",
+  "docs/initiative-messagerie/tickets/epic-serveurs-et-salons/tickets/story-backend-test-de-charge-des-serveurs.md",
+  "docs/veille/k6-test-de-charge.md",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle.md (AD-60, AD-65, AD-66)",
+  "architecture — docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/arch-epic-serveurs-et-salons.md (AD-47, AD-51)",
+]
+after = [2, "4.6"]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 4
+type = "story"
+title = "Backend : muet, exclusion et bannissement"
+description = "Un modérateur rend un membre muet pour une durée choisie, l'exclut ou le bannit, dans un serveur comme dans un groupe, sans atteindre un rang égal ou supérieur ; un muet lit sans écrire, un exclu ou un banni ne reçoit plus rien, et un banni ne revient ni par lien ni par ajout (INV-6)."
+verify = "Par `curl` et `websocat` : B, modérateur de rang 2, rend C muet 5 min ; C envoie et reçoit `403 member_muted` avec `muted_until` ; B lève le muet, C envoie et reçoit `201` ; B bannit C, connecté : `space.removed` est sa dernière trame, le message suivant ne lui est pas livré ; C accepte un lien valide et reçoit `403 banned`, `uses` inchangé ; B bannit A, propriétaire, et reçoit `403`. `cargo test -p core` est vert, dont le même refus `403 banned` par lien et par ajout dans un serveur et par ajout dans un groupe."
+covers = ["E05-REQ-21", "E05-REQ-22", "E05-REQ-25", "E05-REQ-34", "E05-REQ-35", "E05-REQ-36", "E05-REQ-37", "E05-REQ-38", "E05-REQ-39", "E05-REQ-40", "E05-REQ-41", "E05-REQ-42", "E05-REQ-43", "E05-REQ-44", "E05-REQ-45", "E05-REQ-46", "E05-REQ-47", "E05-REQ-48", "E05-REQ-49", "E05-REQ-50", "E05-REQ-66"]
+invariants = ["INV-1", "INV-2", "INV-6", "INV-8"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle.md",
+  "docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/arch-epic-serveurs-et-salons.md",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle.md (AD-59, AD-61, AD-64), section Component and state flows",
+  "architecture — docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/arch-epic-serveurs-et-salons.md (AD-48)",
+  "architecture — docs/initiative-messagerie/arch-spine-messagerie/arch-spine-messagerie.md (AD-3)",
+]
+after = [3]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 5
+type = "story"
+title = "Backend : signalement et alertes"
+description = "Un membre signale un message de groupe ou de salon sans le masquer ; un modérateur qui lit le salon voit l'alerte, la confirme et le message est retiré, ou la rejette et le message reste. Le module `alerts` de `core` offre à E09 l'ouverture d'une alerte et le rattachement d'un score tardif ; le retrait par droit s'ouvre aux salons."
+verify = "Par `curl` et `websocat` : C et D signalent le même message ; B, modérateur, reçoit `alert.updated` avec `report_count` = 2 et sans identité ; le message reste visible ; B confirme : chaque membre reçoit `message.updated` en `removed`, le journal porte `message.removed` et `alert.confirmed` avec `source`, `reason`, `opened_at` ; B confirme de nouveau et reçoit `409 alert_closed`. `cargo test -p core` est vert, dont deux signalements concurrents (une alerte, deux reporters) et un modérateur sans accès au salon privé (`404`)."
+covers = ["E05-REQ-51", "E05-REQ-52", "E05-REQ-53", "E05-REQ-54", "E05-REQ-55", "E05-REQ-56", "E05-REQ-57", "E05-REQ-58", "E05-REQ-59", "E05-REQ-60", "E05-REQ-61", "E05-REQ-62", "E05-REQ-63", "E05-REQ-64", "E05-REQ-65", "E05-REQ-66", "E05-REQ-67"]
+okrs = ["OKR-4", "OKR-5"]
+invariants = ["INV-1", "INV-2", "INV-7", "INV-8"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle.md",
+  "docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/arch-epic-groupes-prives.md",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle.md (AD-60, AD-62, AD-63, AD-64), section Component and state flows",
+  "architecture — docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/contract.yaml, section internal",
+  "architecture — docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/arch-epic-groupes-prives.md (AD-41)",
+]
+after = [4]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 6
+type = "story"
+title = "Backend : journal d'audit lisible, compte supprimé et export"
+description = "Un détenteur du droit de lire le journal le parcourt page par page, avec les pseudos courants et sans texte de message ; un compte supprimé perd rôles, droits, bannissements et signalements, et reste anonyme comme décideur ; un export contient ses rôles, son muet et ses signalements."
+verify = "Par `curl` : B, avec `view_audit_log`, lit `GET /spaces/{id}/audit-log?limit=2` puis la page suivante par `before` ; C, sans le droit, reçoit `403` ; B, modérateur qui a décidé une alerte, supprime son compte : `decided_by` passe à `null`, aucun identifiant de B dans `audit_log`, `bans` ni `alert_reports` ; un export de C contient `core.memberships` avec les noms de rôles et `muted_until`, et `core.reports`. `cargo test -p core` est vert."
+covers = ["E05-REQ-68", "E05-REQ-69", "E05-REQ-70", "E05-REQ-71", "E05-REQ-72"]
+invariants = ["INV-1", "INV-2", "INV-8"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle.md",
+  "docs/initiative-messagerie/tickets/epic-serveurs-et-salons/tickets/story-backend-compte-supprime-et-export-dans-les-serveurs.md",
+  "docs/adr/ADR-0005-consommateur-sans-perte.md",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle.md (AD-64), section Component and state flows",
+  "architecture — docs/initiative-messagerie/tickets/epic-groupes-prives/arch-epic-groupes-prives/arch-epic-groupes-prives.md (AD-42)",
+  "architecture — docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/arch-epic-amis-et-mp.md (AD-34)",
+]
+after = [5]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 7
+type = "story"
+title = "Frontend : rôles, droits et salons privés"
+description = "Le propriétaire et les gestionnaires des rôles créent, règlent, ordonnent et attribuent les rôles, règlent les droits par défaut et en propre, et le propriétaire réserve un salon à des rôles ; le client cache chaque action que `my_permissions` n'ouvre pas. Elle consomme les stories 1 à 3."
+covers = ["E05-REQ-06", "E05-REQ-09", "E05-REQ-10", "E05-REQ-12", "E05-REQ-13", "E05-REQ-15", "E05-REQ-17", "E05-REQ-18", "E05-REQ-26", "E05-REQ-30", "E05-REQ-32"]
+context = ["docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/contract.yaml"]
+after = [3, "4.8"]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 8
+type = "story"
+title = "Frontend : sanctions, signalement, alertes et journal"
+description = "Un modérateur rend muet, exclut, bannit et lève ; un membre signale un message ; un modérateur traite la file des alertes et lit le journal d'audit ; un muet voit son échéance. Elle consomme les stories 4 à 6."
+covers = ["E05-REQ-34", "E05-REQ-36", "E05-REQ-40", "E05-REQ-42", "E05-REQ-44", "E05-REQ-47", "E05-REQ-48", "E05-REQ-51", "E05-REQ-58", "E05-REQ-60", "E05-REQ-61", "E05-REQ-63", "E05-REQ-69"]
+context = ["docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/contract.yaml"]
+after = [6, 7]
+hitl = false
+risk = "medium"
+refine = true
