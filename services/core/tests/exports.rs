@@ -9,11 +9,12 @@ use uuid::Uuid;
 
 use support::*;
 
-const PARTS: [&str; 4] = [
+const PARTS: [&str; 5] = [
     "core.friendships",
     "core.blocks",
     "core.messages",
     "core.memberships",
+    "core.invites",
 ];
 
 async fn part(core: &Core, export_id: Uuid, part: &str) -> String {
@@ -42,7 +43,7 @@ async fn outbox_parts(core: &Core) -> Vec<(String, String)> {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn export_writes_four_parts_with_only_own_messages(pool: PgPool) {
+async fn export_writes_five_parts_with_only_own_messages(pool: PgPool) {
     let core = Core::new(pool).await;
     let (conv, a, b) = core.open_dm("alice", "bob").await;
     for i in 0..3 {
@@ -83,7 +84,7 @@ async fn export_writes_four_parts_with_only_own_messages(pool: PgPool) {
     assert!(friendships.contains(&a.to_string()) && friendships.contains("accepted"));
 
     let events = outbox_parts(&core).await;
-    assert_eq!(events.len(), 4);
+    assert_eq!(events.len(), 5);
     for (p, name) in &events {
         assert!(PARTS.contains(&p.as_str()));
         assert_eq!(name, &common::export::object_name(export_id, p));
@@ -100,7 +101,7 @@ async fn replayed_export_rewrites_the_same_objects(pool: PgPool) {
     let first = Core::event("identity.export.requested", data.clone());
     assert!(core.process(&first).await);
     assert!(!core.process(&first).await);
-    assert_eq!(outbox_parts(&core).await.len(), 4);
+    assert_eq!(outbox_parts(&core).await.len(), 5);
     let before = part(&core, export_id, "core.messages").await;
     // `identity` republie la demande à mi-délai : autre événement, mêmes noms.
     assert!(
@@ -109,11 +110,11 @@ async fn replayed_export_rewrites_the_same_objects(pool: PgPool) {
     );
     assert_eq!(part(&core, export_id, "core.messages").await, before);
     let events = outbox_parts(&core).await;
-    assert_eq!(events.len(), 8);
+    assert_eq!(events.len(), 10);
     let mut names: Vec<_> = events.iter().map(|(_, n)| n.clone()).collect();
     names.sort();
     names.dedup();
-    assert_eq!(names.len(), 4);
+    assert_eq!(names.len(), 5);
     assert!(m.body["id"].is_string());
 }
 
@@ -168,12 +169,53 @@ async fn memberships_part_lists_one_row_per_space_and_group_messages_are_exporte
     );
     let memberships = part(&core, export_id, "core.memberships").await;
     let expected = format!(
-        "space_id,kind,name,nickname,is_admin,joined_at\n\
-         {},group,Les amis,bob,true,2026-01-01T00:00:00Z\n\
-         {f},group,,,false,2026-02-01T00:00:00Z\n",
+        "space_id,kind,name,nickname,is_admin,joined_at,is_owner\n\
+         {},group,Les amis,bob,true,2026-01-01T00:00:00Z,false\n\
+         {f},group,,,false,2026-02-01T00:00:00Z,false\n",
         t.space
     );
     assert_eq!(memberships, expected);
     let messages = part(&core, export_id, "core.messages").await;
     assert!(messages.contains("dans le groupe") && messages.contains(&t.conv.to_string()));
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn server_membership_names_the_owner_and_invites_part_lists_created_links(pool: PgPool) {
+    let core = Core::new(pool).await;
+    let t = club(&core).await;
+    let r = core
+        .call("POST", &format!("/servers/{}/invites", t.space), t.b, None)
+        .await;
+    let code = r.body["code"].as_str().unwrap().to_owned();
+    for user in [t.a, t.b] {
+        let export_id = Uuid::now_v7();
+        assert!(
+            core.process(&Core::event(
+                "identity.export.requested",
+                json!({ "export_id": export_id, "user_id": user }),
+            ))
+            .await
+        );
+        let memberships = part(&core, export_id, "core.memberships").await;
+        let line = memberships
+            .lines()
+            .find(|l| l.contains(&t.space.to_string()))
+            .unwrap();
+        assert!(
+            memberships.starts_with("space_id,kind,name,nickname,is_admin,joined_at,is_owner\n")
+        );
+        assert!(line.contains(",server,Club,"), "{line}");
+        assert!(
+            line.ends_with(if user == t.a { ",true" } else { ",false" }),
+            "{line}"
+        );
+        let invites = part(&core, export_id, "core.invites").await;
+        assert!(invites.starts_with("code,space_id,created_at,expires_at,max_uses,uses\n"));
+        if user == t.b {
+            assert_eq!(invites.lines().count(), 2, "{invites}");
+            assert!(invites.contains(&code) && invites.contains(&t.space.to_string()));
+        } else {
+            assert_eq!(invites.lines().count(), 1, "{invites}");
+        }
+    }
 }

@@ -16,8 +16,9 @@ struct UserDeleted {
 /// `identity.user.deleted`. Les espaces du compte sont verrouillés `FOR UPDATE` par `id`
 /// croissant, puis sa copie de profil (AD-39) : une écriture du compte déjà commitée est
 /// couverte, une écriture concurrente attend puis trouve `deleted_at`. Le compte quitte chaque
-/// groupe (succession, groupe vide), son id disparaît de `audit_log` au profit d'un pseudonyme
-/// tiré ici et jamais gardé. Rejoué : aucune ligne, aucune trame.
+/// groupe ou serveur (succession, espace vide), ses liens perdent leur créateur, son id disparaît
+/// de `audit_log` au profit d'un pseudonyme tiré ici et jamais gardé.
+/// Rejoué : aucune ligne, aucune trame.
 pub async fn anonymize(tx: &mut PgConnection, envelope: &Envelope) -> Result<Deliveries, BoxError> {
     let UserDeleted { user_id } = serde_json::from_value(envelope.data.clone())?;
     let spaces: Vec<Uuid> = sqlx::query_scalar(
@@ -52,6 +53,7 @@ pub async fn anonymize(tx: &mut PgConnection, envelope: &Envelope) -> Result<Del
         "DELETE FROM read_markers WHERE user_id = $1",
         "DELETE FROM latency_samples WHERE recipient_id = $1",
         "UPDATE messages SET author_id = NULL WHERE author_id = $1",
+        "UPDATE invites SET creator_id = NULL WHERE creator_id = $1",
         "UPDATE dm_pairs SET user_low = NULL WHERE user_low = $1",
         "UPDATE dm_pairs SET user_high = NULL WHERE user_high = $1",
         "UPDATE profile_copies SET username = NULL, avatar_file_id = NULL, \

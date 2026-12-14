@@ -1,4 +1,4 @@
-//! Parts d'export de `core` (AD-28) : `core.friendships`, `core.blocks`, `core.messages`, `core.memberships`.
+//! Parts d'export de `core` (AD-28) : `core.friendships`, `core.blocks`, `core.messages`, `core.memberships`, `core.invites`.
 
 use async_nats::jetstream::object_store::ObjectStore;
 use common::{
@@ -28,7 +28,7 @@ fn text_rows(rows: &[PgRow], columns: usize) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// `identity.export.requested` : écrit les quatre parts de l'utilisateur, puis publie quatre
+/// `identity.export.requested` : écrit les cinq parts de l'utilisateur, puis publie cinq
 /// `core.export.part_ready` par l'outbox. Rejoué : mêmes noms d'objets, mêmes événements.
 pub async fn write_parts(
     tx: &mut PgConnection,
@@ -67,10 +67,22 @@ pub async fn write_parts(
     let memberships = sqlx::query(
         "SELECT s.id::text, s.kind, s.name, m.nickname, \
                 COALESCE(g.admin_id = m.user_id, false)::text, \
-                to_char(m.joined_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                to_char(m.joined_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+                COALESCE(sv.owner_id = m.user_id, false)::text \
          FROM members m JOIN spaces s ON s.id = m.space_id \
          LEFT JOIN groups g ON g.space_id = s.id \
+         LEFT JOIN servers sv ON sv.space_id = s.id \
          WHERE m.user_id = $1 ORDER BY m.joined_at, s.id",
+    )
+    .bind(user_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let invites = sqlx::query(
+        "SELECT code, space_id::text, \
+                to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+                to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+                max_uses::text, uses::text \
+         FROM invites WHERE creator_id = $1 ORDER BY created_at, code",
     )
     .bind(user_id)
     .fetch_all(&mut *tx)
@@ -113,8 +125,23 @@ pub async fn write_parts(
                     "nickname",
                     "is_admin",
                     "joined_at",
+                    "is_owner",
                 ],
-                &text_rows(&memberships, 6),
+                &text_rows(&memberships, 7),
+            )?,
+        ),
+        (
+            "core.invites",
+            export::csv(
+                &[
+                    "code",
+                    "space_id",
+                    "created_at",
+                    "expires_at",
+                    "max_uses",
+                    "uses",
+                ],
+                &text_rows(&invites, 6),
             )?,
         ),
     ];
