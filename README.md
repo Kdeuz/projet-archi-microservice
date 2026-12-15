@@ -24,7 +24,7 @@ Projet ING3 du cours Architecture microservices et du cours Cloud Front. Dépôt
 
 ## 1. Le projet
 
-**Pour qui.** Des amis et des communautés qui veulent discuter en temps réel, en privé ou dans un serveur public modéré.
+Le public visé, la description et les objectifs chiffrés (OKR) sont dans l'[initiative](docs/initiative-messagerie/initiative-messagerie.md). Le périmètre complet, codé ou seulement conçu, est dans le [PRD](docs/initiative-messagerie/prd-messagerie/prd-messagerie.md).
 
 **Ce que fait l'application aujourd'hui.**
 
@@ -38,45 +38,19 @@ Projet ING3 du cours Architecture microservices et du cours Cloud Front. Dépôt
 - Réactions, épingles, réponses citées, mentions, fils (backend).
 - Exporter ses données et supprimer son compte (RGPD).
 
-**Objectifs chiffrés** (OKR, détail dans l'[initiative](docs/initiative-messagerie/initiative-messagerie.md#okrs)) : livraison d'un message en moins de 300 ms au p95, avec 500 utilisateurs connectés en même temps.
-
-Le périmètre complet, codé ou seulement conçu, est dans le [PRD](docs/initiative-messagerie/prd-messagerie/prd-messagerie.md). La section [État du projet](#12-état-du-projet) dit ce qui est fait et ce qui reste.
+La section [État du projet](#12-état-du-projet) dit ce qui est fait et ce qui reste.
 
 ---
 
 ## 2. Architecture
 
-Quatre services backend en Rust (`identity`, `core`, `media`, `gateway`) derrière `web`, découpés par propriété des données ([ADR-0001](docs/adr/ADR-0001-decoupage-en-services.md)). Un cinquième, `classifier`, est prévu pour la modération automatique (E09). Chaque service a sa propre base. Aucun service n'appelle un autre en HTTP : ils échangent par NATS ([ADR-0002](docs/adr/ADR-0002-bus-nats-et-outbox.md)).
+L'architecture est décrite dans l'[arch-spine](docs/initiative-messagerie/arch-spine-messagerie/arch-spine-messagerie.md) :
 
-| Service | Rôle | Base |
-|---|---|---|
-| `web` | Caddy. Sert le client Lit et route `/api/*` et `/ws`. Seul point d'entrée. | aucune |
-| `identity` | Comptes, connexion, jetons JWT, e-mails, présence choisie, export et suppression RGPD. | `identity` |
-| `core` | Cœur métier : amis, MP, groupes, serveurs, salons, messages, rôles, modération, audit. Seul service qui décide d'un droit. | `core` |
-| `gateway` | Connexions WebSocket, présence effective, livraison en temps réel. | aucune |
-| `media` | Stockage des fichiers (avatars, images, exports). | `media` |
-| `postgres` | PostgreSQL 18, une base par service. | — |
-| `nats` | NATS JetStream : événements, livraisons. | — |
-| `mailpit` | Faux serveur SMTP local, qui capture les e-mails. | — |
+- services, rôles et diagramme : section [Design paradigm and boundaries](docs/initiative-messagerie/arch-spine-messagerie/arch-spine-messagerie.md#design-paradigm-and-boundaries) ;
+- règles transverses `AD-1` à `AD-18` : section [Invariants and decisions](docs/initiative-messagerie/arch-spine-messagerie/arch-spine-messagerie.md#invariants-and-decisions) ;
+- versions de la pile : section [Stack](docs/initiative-messagerie/arch-spine-messagerie/arch-spine-messagerie.md#stack).
 
-```mermaid
-flowchart LR
-  NAV[Navigateur] -->|HTTP, WebSocket| WEB[web : Caddy + client Lit]
-  WEB -->|/api/identity| ID[identity]
-  WEB -->|/api/core| CO[core]
-  WEB -->|/api/media| ME[media]
-  WEB -->|/ws| GW[gateway]
-  ID --> BUS[(nats)]
-  CO --> BUS
-  ME --> BUS
-  GW <--> BUS
-  ID --> PG[(postgres)]
-  CO --> PG
-  ME --> PG
-  ID -->|SMTP| MP[mailpit]
-```
-
-Architecture détaillée et décisions transverses `AD-1` à `AD-18` : [arch-spine](docs/initiative-messagerie/arch-spine-messagerie/arch-spine-messagerie.md). Les décisions propres à un epic (`AD-19` et suivantes) sont dans son `arch-epic`. Décisions argumentées : [`docs/adr/`](docs/adr/).
+Les décisions propres à un epic (`AD-19` et suivantes) sont dans son `arch-epic`. Les choix argumentés sont dans les [ADR](docs/adr/).
 
 ---
 
@@ -388,24 +362,22 @@ Chaque service Rust expose `/health`, utilisé par le test de santé de Docker.
 
 ### Méthode
 
-Chaque étape produit un document, qui sert d'entrée à la suivante : brief, puis [PRD](docs/initiative-messagerie/prd-messagerie/prd-messagerie.md), puis [arch-spine](docs/initiative-messagerie/arch-spine-messagerie/arch-spine-messagerie.md) et [ADR](docs/adr/), puis un `arch-epic` par epic (conception technique et `contract.yaml`), puis les user stories et leur plan (`tickets.toml`), puis le code, une story par commit `feat(...)`.
-
-Le produit est découpé en 10 epics. L'ordre de construction est dans [`tickets.toml`](docs/initiative-messagerie/tickets/tickets.toml).
+Le flux de travail (brief, PRD, architecture, découpage, construction) est décrit dans [`AGENTS.md`](AGENTS.md#flux-bmad). Le contrat de la documentation (quel document, où, quel gabarit) est dans [`docs/README.md`](docs/README.md). L'ordre de construction des epics est dans [`tickets.toml`](docs/initiative-messagerie/tickets/tickets.toml).
 
 ### Avancement par epic
 
-| Epic | Contenu | Conception | Backend | Frontend |
-|---|---|---|---|---|
-| E01 [Comptes et profils](docs/initiative-messagerie/tickets/epic-comptes-et-profils/epic-comptes-et-profils.md) | Inscription, connexion, profil, présence, export, suppression | ✅ | ✅ | ✅ |
-| E02 [Amis et MP](docs/initiative-messagerie/tickets/epic-amis-et-mp/epic-amis-et-mp.md) | Amis, blocage, MP en temps réel, « vu », « en train d'écrire » | ✅ | ✅ | ✅ |
-| E03 [Groupes privés](docs/initiative-messagerie/tickets/epic-groupes-prives/epic-groupes-prives.md) | Groupes, membres, personnalisation, retrait de message | ✅ | ✅ | ✅ |
-| E04 [Serveurs et salons](docs/initiative-messagerie/tickets/epic-serveurs-et-salons/epic-serveurs-et-salons.md) | Serveurs, salons, catégories, invitations, propriétaire | ✅ | ✅ | 🟡 story 4.7 faite, 4.8 à faire |
-| E05 [Droits et modération manuelle](docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/epic-droits-et-moderation-manuelle.md) | Rôles, droits, salons privés, sanctions, signalement, audit | ✅ | ✅ | ❌ stories 5.7, 5.8 |
-| E06 [Messages enrichis](docs/initiative-messagerie/tickets/epic-messages-enrichis/epic-messages-enrichis.md) | Réactions, épingles, réponses, mentions, fils, sondages, aperçus | ✅ | 🟡 6.1 à 6.3 faites, 6.4 à 6.7 à faire | ❌ stories 6.8 à 6.10 |
-| E07 [Pièces jointes](docs/initiative-messagerie/tickets/epic-pieces-jointes/epic-pieces-jointes.md) | Photos, documents, GIF | 🟡 epic seul | ❌ | ❌ |
-| E08 [Notifications et recherche](docs/initiative-messagerie/tickets/epic-notifications-et-recherche/epic-notifications-et-recherche.md) | Notifications, non-lus, sourdine, recherche | 🟡 epic seul | ❌ | ❌ |
-| E09 [Modération automatique](docs/initiative-messagerie/tickets/epic-moderation-automatique/epic-moderation-automatique.md) | Classifieur de messages offensifs | 🟡 sur une branche | 🟡 sur une branche | ❌ |
-| E10 [Webhooks entrants](docs/initiative-messagerie/tickets/epic-webhooks-entrants/epic-webhooks-entrants.md) | Service externe qui poste dans un salon | 🟡 epic seul | ❌ | ❌ |
+| Epic | Conception | Backend | Frontend |
+|---|---|---|---|
+| E01 [Comptes et profils](docs/initiative-messagerie/tickets/epic-comptes-et-profils/epic-comptes-et-profils.md) | ✅ | ✅ | ✅ |
+| E02 [Amis et MP](docs/initiative-messagerie/tickets/epic-amis-et-mp/epic-amis-et-mp.md) | ✅ | ✅ | ✅ |
+| E03 [Groupes privés](docs/initiative-messagerie/tickets/epic-groupes-prives/epic-groupes-prives.md) | ✅ | ✅ | ✅ |
+| E04 [Serveurs et salons](docs/initiative-messagerie/tickets/epic-serveurs-et-salons/epic-serveurs-et-salons.md) | ✅ | ✅ | 🟡 story 4.7 faite, 4.8 à faire |
+| E05 [Droits et modération manuelle](docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/epic-droits-et-moderation-manuelle.md) | ✅ | ✅ | ❌ stories 5.7, 5.8 |
+| E06 [Messages enrichis](docs/initiative-messagerie/tickets/epic-messages-enrichis/epic-messages-enrichis.md) | ✅ | 🟡 6.1 à 6.3 faites, 6.4 à 6.7 à faire | ❌ stories 6.8 à 6.10 |
+| E07 [Pièces jointes](docs/initiative-messagerie/tickets/epic-pieces-jointes/epic-pieces-jointes.md) | 🟡 epic seul | ❌ | ❌ |
+| E08 [Notifications et recherche](docs/initiative-messagerie/tickets/epic-notifications-et-recherche/epic-notifications-et-recherche.md) | 🟡 epic seul | ❌ | ❌ |
+| E09 [Modération automatique](docs/initiative-messagerie/tickets/epic-moderation-automatique/epic-moderation-automatique.md) | 🟡 sur une branche | 🟡 sur une branche | ❌ |
+| E10 [Webhooks entrants](docs/initiative-messagerie/tickets/epic-webhooks-entrants/epic-webhooks-entrants.md) | 🟡 epic seul | ❌ | ❌ |
 
 ✅ fait · 🟡 partiel · ❌ à faire. « Epic seul » : l'epic décrit le besoin et les exigences, mais l'`arch-epic` et les stories restent à écrire.
 
@@ -416,7 +388,7 @@ Le détail de chaque story est dans le dossier `tickets/` de son epic : la story
 - Les quatre services backend tournent, avec leurs migrations et leurs tests d'intégration. Tous les tests passent sur `main`.
 - Le client couvre E01 à E03 et le début de E04 : un utilisateur peut s'inscrire, ajouter des amis, discuter en MP, en groupe et dans les salons d'un serveur, en temps réel.
 - Les droits, sanctions, réactions, épingles, mentions et fils existent côté backend, sans écran.
-- Test de charge du 14 décembre ([rapport](docs/charge/2026-12-14-9ef379d.md)) : p95 de livraison de 36 ms en MP, 51 ms en groupe, 143 ms dans un serveur de 50. À 500 connectés (10 serveurs de 50), le p95 monte à 953 ms : l'objectif « Passable » (1 s) tient, l'objectif « Bon » (300 ms) non.
+- Test de charge : les rapports sont dans [`docs/charge/`](docs/charge/). Le plus récent ([2026-12-14](docs/charge/2026-12-14-9ef379d.md)) tient l'objectif « Passable » partout, mais pas l'objectif « Bon » au palier de 500 connectés.
 
 ### Travail en cours, sur des branches de `origin` non fusionnées
 
@@ -435,8 +407,8 @@ Le détail de chaque story est dans le dossier `tickets/` de son epic : la story
 4. **Fin de E06** : sondages (6.4), crate `egress-guard` (6.5), aperçus des liens (6.6), compte supprimé, export et test de charge (6.7). Les stories et leurs exigences sont écrites.
 5. **Tenue à 500 connectés** : le test de charge a déclenché la décision reportée « livraison par conversation plutôt que par destinataire » (arch-spine, [Explicitly deferred decisions](docs/initiative-messagerie/arch-spine-messagerie/arch-spine-messagerie.md#explicitly-deferred-decisions)). Elle attend son ADR. La RFC-0001 (branche ci-dessus) traite le passage à l'échelle.
 6. **E07 à E10** : écrire l'`arch-epic`, découper en stories, puis construire. L'epic de chacun fixe déjà le besoin et les exigences.
-7. **Dette connue** : la liste sourcée est dans [`docs/deferred-work.md`](docs/deferred-work.md) et [`docs/initiative-messagerie/deferred-work.md`](docs/initiative-messagerie/deferred-work.md). Exemples : `Entrée` ne soumet pas certains formulaires ; le client recharge la liste des conversations à chaque message de salon ; risque non vérifié : avec plusieurs répliques de `gateway`, la requête de présence garde la première réponse et pourrait rendre `offline` à tort.
-8. **Décisions reportées** : fournisseur cloud (OQ-6), service d'e-mail de production, pile de métriques. Liste et déclencheurs dans l'arch-spine.
+7. **Dette connue** : la liste sourcée est dans [`docs/deferred-work.md`](docs/deferred-work.md) et [`docs/initiative-messagerie/deferred-work.md`](docs/initiative-messagerie/deferred-work.md).
+8. **Décisions reportées** : liste et déclencheurs dans l'arch-spine, section [Explicitly deferred decisions](docs/initiative-messagerie/arch-spine-messagerie/arch-spine-messagerie.md#explicitly-deferred-decisions).
 
 ---
 
@@ -450,12 +422,6 @@ Le détail de chaque story est dans le dossier `tickets/` de son epic : la story
 4. Les [ADR](docs/adr/) : pourquoi ces choix et pas d'autres.
 5. L'`arch-epic` et le `contract.yaml` de l'epic sur lequel on travaille : routes, charges utiles, événements NATS.
 
-**Règles à respecter.**
+**Règles à respecter.** Les règles du dépôt sont dans [`AGENTS.md`](AGENTS.md#règles), celles de la documentation dans [`docs/README.md`](docs/README.md#règles), et les règles d'architecture (`AD-n`) dans l'[arch-spine](docs/initiative-messagerie/arch-spine-messagerie/arch-spine-messagerie.md#invariants-and-decisions). Les commits suivent [Conventional Commits](https://www.conventionalcommits.org/fr/).
 
-- Un service ne lit jamais la base d'un autre. Il écoute ses événements NATS (AD-1, AD-6).
-- `core` seul décide d'un droit (AD-3).
-- Tout nouveau choix d'architecture passe par un ADR, ou une RFC s'il est encore ouvert. Le contrat de la documentation est dans [`docs/README.md`](docs/README.md).
-- Commits au format [Conventional Commits](https://www.conventionalcommits.org/fr/), une story par commit `feat(<service>): ... (story N.M)`.
-- Aucun secret dans le dépôt : `.env` reste local.
-
-**Construire une story.** Lire la story et son epic, écrire ou relire son plan (`story-…-plan.md`), coder, ajouter les tests, faire passer `cargo test --workspace` et `npm test`, puis cocher les exigences de la story. Le contexte du flux assisté par agents (BMAD) est dans [`AGENTS.md`](AGENTS.md).
+**Construire une story.** Le déroulé est dans [`AGENTS.md`](AGENTS.md#flux-bmad) (étape « Construction »). Avant le commit, `cargo test --workspace` et `npm test` doivent passer.
