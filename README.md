@@ -342,7 +342,7 @@ Chaque service Rust expose `/health`, utilisé par le test de santé de Docker.
 | `compose.test.yaml` | PostgreSQL et NATS jetables pour les tests |
 | `compose.load.yaml` | Surcharge du test de charge |
 | `docs/` | Toute la documentation de conception, voir [`docs/README.md`](docs/README.md) |
-| `_bmad/`, `.claude/`, `AGENTS.md`, `CLAUDE.md` | Outillage du flux de travail assisté (BMAD, agents) |
+| `AGENTS.md` | Contexte et règles du dépôt pour les agents IA (le reste de l'outillage reste local, hors dépôt) |
 
 ---
 

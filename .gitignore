@@ -19,3 +19,10 @@ CLAUDE.local.md
 
 # Sorties du test de charge
 load/out/
+
+# Outillage IA, gardé en local hors dépôt
+.claude/
+_bmad/
+CLAUDE.md
+skills-lock.json
+.graphifyignore
