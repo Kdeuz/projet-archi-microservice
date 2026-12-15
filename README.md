@@ -6,6 +6,20 @@ Projet ING3 du cours Architecture microservices et du cours Cloud Front. Dépôt
 
 **Sommaire**
 
+1. [Le projet](#1-le-projet)
+2. [Architecture](#2-architecture)
+3. [Prérequis](#3-prérequis)
+4. [Démarrage rapide](#4-démarrage-rapide)
+5. [Le fichier `.env`](#5-le-fichier-env)
+6. [Façons de lancer](#6-façons-de-lancer)
+7. [Compiler](#7-compiler)
+8. [Tester](#8-tester)
+9. [Surveiller, arrêter, remettre à zéro](#9-surveiller-arrêter-remettre-à-zéro)
+10. [Dépannage](#10-dépannage)
+11. [Arborescence](#11-arborescence)
+12. [État du projet](#12-état-du-projet)
+13. [Reprendre le projet](#13-reprendre-le-projet)
+
 ---
 
 ## 1. Le projet
@@ -23,6 +37,7 @@ Le public visé, la description et les objectifs chiffrés (OKR) sont dans l'[in
 - Rôles et droits, salons privés, muet, exclusion, bannissement, signalement, journal d'audit (backend).
 - Réactions, épingles, réponses citées, mentions, fils (backend).
 - Exporter ses données et supprimer son compte (RGPD).
+- Choisir le thème (clair, sombre, ou celui du système) dans les réglages ; menu de navigation adapté au mobile.
 
 La section [État du projet](#12-état-du-projet) dit ce qui est fait et ce qui reste.
 
@@ -70,24 +85,13 @@ git clone https://github.com/Kdeuz/projet-archi-microservice.git
 cd projet-archi-microservice
 ```
 
-**2. Créer le `.env` avec des clés neuves.** Ce bloc copie `.env.example` vers `.env`, puis remplit le mot de passe PostgreSQL et les deux paires de clés Ed25519. Le coller tel quel dans le terminal (détails à la section [5](#5-le-fichier-env)).
+**2. Créer le `.env` avec des clés neuves.** Le script copie `.env.example` vers `.env`, génère les deux paires de clés Ed25519 (`identity` et `core`) et un mot de passe PostgreSQL aléatoire. Il refuse d'écraser un `.env` existant (détails à la section [5](#5-le-fichier-env)).
 
 ```bash
-cp .env.example .env
-gen() { openssl genpkey -algorithm ed25519 -outform DER -out "$1"; }
-pub() { openssl pkey -inform DER -in "$1" -pubout -outform DER | tail -c 32 | base64 -w0; }
-d=$(mktemp -d); gen "$d/id.der"; gen "$d/core.der"
-sed -i \
-  -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 16)|" \
-  -e "s|^IDENTITY_JWT_PRIVATE_KEY=.*|IDENTITY_JWT_PRIVATE_KEY=$(base64 -w0 "$d/id.der")|" \
-  -e "s|^IDENTITY_JWT_PUBLIC_KEYS=.*|IDENTITY_JWT_PUBLIC_KEYS=dev-1=$(pub "$d/id.der")|" \
-  -e "s|^CORE_MEDIA_TICKET_PRIVATE_KEY=.*|CORE_MEDIA_TICKET_PRIVATE_KEY=$(base64 -w0 "$d/core.der")|" \
-  -e "s|^CORE_MEDIA_TICKET_PUBLIC_KEYS=.*|CORE_MEDIA_TICKET_PUBLIC_KEYS=core-1=$(pub "$d/core.der")|" \
-  .env
-rm -rf "$d"
+scripts/init-env.sh
 ```
 
-Sur macOS, `base64 -w0` n'existe pas : remplacer `base64 -w0` par `base64` et `sed -i` par `sed -i ''`.
+Le script vise Linux et WSL. Sur macOS, `base64 -w0` et `sed -i` n'ont pas la même syntaxe : utiliser WSL, une machine Linux, ou adapter ces deux appels dans le script.
 
 **3. Construire et lancer toute la pile.** La première fois, la compilation prend 5 à 10 minutes.
 
@@ -114,7 +118,7 @@ docker compose ps
 
 ## 5. Le fichier `.env`
 
-`docker compose` lit `.env` à la racine du dépôt. Ce fichier est ignoré par git : il contient des secrets. Le modèle est [`.env.example`](.env.example), sans aucune valeur réelle.
+`docker compose` lit `.env` à la racine du dépôt. Ce fichier est ignoré par git : il contient des secrets. Le modèle est [`.env.example`](.env.example), sans aucune valeur réelle. [`scripts/init-env.sh`](scripts/init-env.sh) le crée à partir de ce modèle.
 
 | Variable | Rôle | Valeur en local |
 |---|---|---|
@@ -311,8 +315,8 @@ Chaque service Rust expose `/health`, utilisé par le test de santé de Docker.
 
 | Symptôme | Cause | Remède |
 |---|---|---|
-| `required variable POSTGRES_PASSWORD is missing` ou `copier .env.example vers .env` | Pas de `.env` | [Étape 2](#4-démarrage-rapide) |
-| `générer une clé, voir .env.example` | Une clé est vide dans `.env` | Relancer le bloc de l'étape 2 |
+| `required variable POSTGRES_PASSWORD is missing` ou `copier .env.example vers .env` | Pas de `.env` | `scripts/init-env.sh` ([étape 2](#4-démarrage-rapide)) |
+| `générer une clé, voir .env.example` | Une clé est vide dans `.env` | Supprimer `.env`, puis relancer `scripts/init-env.sh` |
 | Connexion impossible, sans message d'erreur clair | `COOKIE_SECURE=true` en HTTP | Mettre `COOKIE_SECURE=false`, puis `up -d` |
 | Aucun e-mail d'activation | Mailpit sans `compose.dev.yaml` | Relancer avec `-f compose.dev.yaml`, ouvrir <http://127.0.0.1:8025> |
 | `identity`, `core` ou `media` redémarre en boucle, journal `database "core" does not exist` | Volume `postgres-data` créé avant l'ajout de cette base : `postgres/init/` ne tourne que sur un volume vide | `docker compose exec postgres createdb -U messagerie core` (ou `media`), ou `down -v` |
@@ -379,7 +383,7 @@ Le détail de chaque story est dans le dossier `tickets/` de son epic : la story
 ### Ce qui reste à faire, par priorité
 
 1. **Écrans manquants pour les fonctions déjà codées** : stories 4.8, 5.7, 5.8, puis 6.8 à 6.10. Le backend et son contrat (`contract.yaml` de chaque `arch-epic`) sont prêts.
-2. **Exigences du cours Cloud Front encore ouvertes** : le client n'a qu'un thème sombre, sans bascule vers un thème clair ([`tokens.css`](web/src/styles/tokens.css)). Aucun outil de test des composants n'est choisi : il faut une veille, puis un ADR.
+2. **Tests des composants du client** : aucun outil de test du DOM n'est choisi, les écrans se vérifient à la main. Il faut une veille, puis un ADR.
 3. **Fin de E06** : sondages (6.4), crate `egress-guard` (6.5), aperçus des liens (6.6), compte supprimé, export et test de charge (6.7). Les stories et leurs exigences sont écrites.
 4. **Tenue à 500 connectés** : le test de charge a déclenché la décision reportée « livraison par conversation plutôt que par destinataire » (arch-spine, [Explicitly deferred decisions](docs/initiative-messagerie/arch-spine-messagerie/arch-spine-messagerie.md#explicitly-deferred-decisions)). Elle attend son ADR.
 5. **E07 à E10** : écrire l'`arch-epic`, découper en stories, puis construire. L'epic de chacun fixe déjà le besoin et les exigences.
