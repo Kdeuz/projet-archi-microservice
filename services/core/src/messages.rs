@@ -24,6 +24,7 @@ use crate::{
         Access, Message, Scope, friends, internal, message_columns, not_found, recipients,
     },
     delivery::Deliveries,
+    mentions,
     moderation::Verdict,
     permissions, profiles,
     state::AppState,
@@ -58,6 +59,12 @@ pub(crate) fn parse_body<T: DeserializeOwned>(bytes: &Bytes) -> Result<T, Proble
 #[derive(Deserialize)]
 struct Content {
     content: String,
+}
+
+#[derive(Deserialize)]
+struct SendBody {
+    content: String,
+    reply_to_id: Option<Uuid>,
 }
 
 /// Contenu non vide après `trim`, d'au plus `max` valeurs scalaires Unicode.
@@ -236,7 +243,10 @@ async fn send(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse().ok())
         .ok_or_else(|| Problem::new(ProblemCode::IdempotencyKeyRequired))?;
-    let Content { content } = parse_body(&body)?;
+    let SendBody {
+        content,
+        reply_to_id,
+    } = parse_body(&body)?;
     let mut tx = begin(&state, &access, Write::Author).await?;
     // AD-36 : la clé se cherche sous le verrou de paire, avant toute autre règle.
     let existing: Option<Uuid> = sqlx::query_scalar(
@@ -255,11 +265,34 @@ async fn send(
     }
     check_content(&content, state.config.message_max_chars)?;
     require_friends(&mut tx, &access).await?;
+    if let Some(target) = reply_to_id {
+        let cited: Option<String> =
+            sqlx::query_scalar("SELECT state FROM messages WHERE id = $1 AND conversation_id = $2")
+                .bind(target)
+                .bind(access.conversation_id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(internal)?;
+        match cited.as_deref() {
+            None => return Err(validation("reply_to_id")),
+            Some("deleted") => return Err(Problem::new(ProblemCode::MessageDeleted)),
+            Some("removed") => return Err(Problem::new(ProblemCode::MessageRemoved)),
+            Some(_) => {}
+        }
+    }
+    let mentions = mentions::retain(
+        &mut tx,
+        &access,
+        &mentions::parse(&content),
+        state.config.message_max_mentions,
+    )
+    .await?;
     let seq = bump_seq(&mut tx, access.conversation_id).await?;
     let id = Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO messages (id, conversation_id, seq, last_change_seq, author_id, state, content, idempotency_key) \
-         VALUES ($1, $2, $3, $3, $4, 'sent', $5, $6)",
+        "INSERT INTO messages (id, conversation_id, seq, last_change_seq, author_id, state, content, \
+                               idempotency_key, reply_to_id, mention_user_ids, mention_role_ids, mention_everyone) \
+         VALUES ($1, $2, $3, $3, $4, 'sent', $5, $6, $7, $8, $9, $10)",
     )
     .bind(id)
     .bind(access.conversation_id)
@@ -267,6 +300,10 @@ async fn send(
     .bind(access.me)
     .bind(&content)
     .bind(key)
+    .bind(reply_to_id)
+    .bind(&mentions.user_ids)
+    .bind(&mentions.role_ids)
+    .bind(mentions.everyone)
     .execute(&mut *tx)
     .await
     .map_err(internal)?;
@@ -318,14 +355,25 @@ async fn edit(
     let Content { content } = parse_body(&body)?;
     check_content(&content, state.config.message_max_chars)?;
     require_friends(&mut tx, &access).await?;
+    let mentions = mentions::retain(
+        &mut tx,
+        &access,
+        &mentions::parse(&content),
+        state.config.message_max_mentions,
+    )
+    .await?;
     let seq = bump_seq(&mut tx, access.conversation_id).await?;
     sqlx::query(
-        "UPDATE messages SET content = $2, state = 'edited', edited_at = now(), last_change_seq = $3 \
+        "UPDATE messages SET content = $2, state = 'edited', edited_at = now(), last_change_seq = $3, \
+                mention_user_ids = $4, mention_role_ids = $5, mention_everyone = $6 \
          WHERE id = $1",
     )
     .bind(id)
     .bind(&content)
     .bind(seq)
+    .bind(&mentions.user_ids)
+    .bind(&mentions.role_ids)
+    .bind(mentions.everyone)
     .execute(&mut *tx)
     .await
     .map_err(internal)?;
@@ -372,7 +420,7 @@ async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Efface ce que le message porte de riche (INV-7) : réactions et épingle. À appeler dans la
+/// Efface ce que le message porte de riche (INV-7) : réactions, épingle et mentions. À appeler dans la
 /// transaction de la suppression ou du retrait, après la mise à jour de l'état.
 pub(crate) async fn erase_rich(tx: &mut PgConnection, message_id: Uuid) -> Result<(), Problem> {
     sqlx::query("DELETE FROM message_reactions WHERE message_id = $1")
@@ -380,11 +428,14 @@ pub(crate) async fn erase_rich(tx: &mut PgConnection, message_id: Uuid) -> Resul
         .execute(&mut *tx)
         .await
         .map_err(internal)?;
-    sqlx::query("UPDATE messages SET pinned_at = NULL, pinned_by = NULL WHERE id = $1")
-        .bind(message_id)
-        .execute(tx)
-        .await
-        .map_err(internal)?;
+    sqlx::query(
+        "UPDATE messages SET pinned_at = NULL, pinned_by = NULL, mention_user_ids = '{}', \
+         mention_role_ids = '{}', mention_everyone = false WHERE id = $1",
+    )
+    .bind(message_id)
+    .execute(tx)
+    .await
+    .map_err(internal)?;
     Ok(())
 }
 

@@ -42,6 +42,8 @@ pub struct Config {
     pub message_max_reactions: usize,
     /// Messages épinglés d'une conversation.
     pub conversation_max_pins: usize,
+    /// Cibles de mention retenues (utilisateurs et rôles distincts) d'un message.
+    pub message_max_mentions: usize,
     pub history_page_default: i64,
     pub history_page_max: i64,
     pub alerts_page_default: i64,
@@ -110,6 +112,7 @@ impl Config {
             nickname_max_chars: number("NICKNAME_MAX_CHARS", 32)? as usize,
             message_max_reactions: number("MESSAGE_MAX_REACTIONS", 20)? as usize,
             conversation_max_pins: number("CONVERSATION_MAX_PINS", 50)? as usize,
+            message_max_mentions: number("MESSAGE_MAX_MENTIONS", 20)? as usize,
             history_page_default: number("HISTORY_PAGE_DEFAULT", 50)? as i64,
             history_page_max: number("HISTORY_PAGE_MAX", 100)? as i64,
             alerts_page_default: number("ALERTS_PAGE_DEFAULT", 50)? as i64,

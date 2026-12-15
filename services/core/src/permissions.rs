@@ -10,8 +10,8 @@ use uuid::Uuid;
 
 use crate::conversations::{internal, not_found};
 
-/// Les huit droits, dans l'ordre canonique.
-pub const ALL: [&str; 8] = [
+/// Les neuf droits, dans l'ordre canonique.
+pub const ALL: [&str; 9] = [
     "invite_members",
     "mute_members",
     "kick_members",
@@ -20,6 +20,7 @@ pub const ALL: [&str; 8] = [
     "view_audit_log",
     "manage_roles",
     "manage_webhooks",
+    "mention_everyone",
 ];
 
 /// Liste de droits soumise : valeur inconnue, `422 validation_failed` ; doublons ôtés ; ordre

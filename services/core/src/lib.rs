@@ -16,6 +16,7 @@ pub mod exports;
 pub mod friends;
 pub mod invites;
 pub mod members;
+pub mod mentions;
 pub mod messages;
 pub mod moderation;
 pub mod pairs;
