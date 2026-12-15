@@ -19,12 +19,13 @@ permissions:                     # AD-58; core rejects any other value (CHECK on
   manage_webhooks: "server only: used by E10"
   effective:
     server_owner: "every permission, rank top"
-    server_member: "default_permissions ∪ permissions of its roles ∪ its own permissions; rank = highest position of its roles; without role, 1 with any own permission, 0 otherwise; default_permissions give no rank"
+    server_member: "default_permissions ∪ permissions of its roles ∪ its own permissions; rank = highest position of its roles + 1; without role, 1 with any own permission, 0 otherwise; default_permissions give no rank"
     group_admin: "every permission, rank top"
     group_member: "its own permissions, plus invite_members when add_policy = all_members; rank 1 with any own permission, 0 otherwise"
   hierarchy:                     # AD-59
     - "an actor acts on a target member when the actor is top, or the actor rank is strictly above the target rank; a top target is never reached"
-    - "an actor edits, assigns or deletes a role whose position is strictly below the actor rank"
+    - "a role rank is its position + 1 (ADR-0007)"
+    - "an actor edits, assigns or deletes a role whose rank is strictly below the actor rank"
     - "an actor grants only permissions it holds, to a role or to a member"
     - "applies to mute, kick, ban, roles of a member, own permissions of a member; not to message removal"
 
@@ -189,7 +190,7 @@ websocket:
     alert.updated: { alert: alert }                             # open, report, decision: to holders of manage_messages who read the channel
   changed_by_e05:
     - "server.layout.updated: per member, with the channels that member reads only"
-    - "space.updated: carries my_permissions and my_rank; also to each member whose effective permissions change"
+    - "space.updated: carries my_permissions and my_rank; also to each member whose effective permissions or rank change"
     - "member.updated: carries role_ids, permissions, muted_until; also after a mute, an unmute, a role or permission change"
     - "member.left then space.removed: also after a kick or a ban in a server; no later delivery of that space to the removed user"
     - "typing.started: dropped for a muted member; in a private channel, to members who read it"

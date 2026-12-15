@@ -2,7 +2,7 @@
 # L'ordre des tables est l'ordre de construction. Un `id` n'est jamais réutilisé.
 # Règle de découpage : chaque story est backend ou frontend, jamais les deux.
 # Une story frontend dépend de la story backend dont elle consomme le contrat.
-# Deux voies : backend (1 à 6) et frontend (7 et 8). Dans chaque voie, les stories touchent le même code et s'enchaînent.
+# Deux voies : backend (1 à 6, puis 9) et frontend (7 et 8). Dans chaque voie, les stories touchent le même code et s'enchaînent.
 
 [[entry]]
 id = 1
@@ -145,13 +145,37 @@ risk = "medium"
 refine = true
 
 [[entry]]
+id = 9
+type = "story"
+title = "Backend : rang plancher des droits en propre"
+description = "Le rang d'un rôle vaut sa position plus 1 : un membre à droits en propre seuls (rang 1) reste sous tous les détenteurs de rôle, et une création ou une suppression de rôle ne change plus aucune comparaison entre membres. Elle applique ADR-0007 dans `core` (`permissions.rs`, calcul du rang et `Rank::manages_role`)."
+verify = "`cargo test -p core` est vert, dont : B porte le seul rôle, `my_rank` = 2, et C, `kick_members` en propre sans rôle, `my_rank` = 1 ; B exclut C avant et après la création d'un rôle par A, C n'exclut jamais B (`403`) ; la suppression d'un rôle sous celui de B laisse B agir sur C ; B, de rang R, règle un rôle de rang R - 1 (`200`) et reçoit `403` sur un rôle de rang R ; chaque détenteur de rôle reçoit `space.updated` avec son nouveau `my_rank` après un changement de rôle. Les rangs attendus des tests existants de `tests/roles.rs` montent de 1 pour chaque détenteur de rôle."
+covers = ["E05-REQ-09", "E05-REQ-10", "E05-REQ-21", "E05-REQ-23"]
+invariants = ["INV-1"]
+context = [
+  "docs/adr/ADR-0007-rang-plancher-des-droits-en-propre.md",
+  "docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle.md",
+  "docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/contract.yaml",
+]
+references = [
+  "adr — docs/adr/ADR-0007-rang-plancher-des-droits-en-propre.md",
+  "architecture — docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle.md (AD-59)",
+  "architecture — docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/contract.yaml (permissions.effective, hierarchy)",
+]
+notes = ["Reprend l'entrée de deferred-work.md sur le rang des droits en propre face au décalage des positions (story 1). Construite avant la story 7, qui lit `my_rank`. E05-REQ-23 de la story 1 dit « position égale ou supérieure à son rang » : la story 9 le lit comme le rang du rôle (ADR-0007)."]
+after = [6]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
 id = 7
 type = "story"
 title = "Frontend : rôles, droits et salons privés"
 description = "Le propriétaire et les gestionnaires des rôles créent, règlent, ordonnent et attribuent les rôles, règlent les droits par défaut et en propre, et le propriétaire réserve un salon à des rôles ; le client cache chaque action que `my_permissions` n'ouvre pas. Elle consomme les stories 1 à 3."
 covers = ["E05-REQ-06", "E05-REQ-09", "E05-REQ-10", "E05-REQ-12", "E05-REQ-13", "E05-REQ-15", "E05-REQ-17", "E05-REQ-18", "E05-REQ-26", "E05-REQ-30", "E05-REQ-32"]
 context = ["docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/contract.yaml"]
-after = [3, "4.8"]
+after = [3, 9, "4.8"]
 hitl = false
 risk = "medium"
 refine = true
