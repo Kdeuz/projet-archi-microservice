@@ -221,7 +221,8 @@ async fn list_bans(
     Ok(Json(json!({ "bans": bans })))
 }
 
-/// `PUT /spaces/{space_id}/bans/{user_id}` : un membre est retiré d'abord ; rejoué : sans effet.
+/// `PUT /spaces/{space_id}/bans/{user_id}` : un membre est retiré d'abord ;
+/// rejoué : sans effet ; compte supprimé : `204` sans écriture.
 async fn ban(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -233,6 +234,18 @@ async fn ban(
     let target_rank = target_rank(&mut tx, space_id, target, true).await?;
     if !Rank::acts_on(rank, target_rank) {
         return Err(denied());
+    }
+    // Course avec la suppression du compte : même ordre de verrous (espace, puis copie de profil).
+    // Compte supprimé : rien à écrire.
+    let deleted: Option<bool> = sqlx::query_scalar(
+        "SELECT deleted_at IS NOT NULL FROM profile_copies WHERE user_id = $1 FOR SHARE",
+    )
+    .bind(target)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(internal)?;
+    if deleted == Some(true) {
+        return Ok(StatusCode::NO_CONTENT);
     }
     let inserted =
         sqlx::query("INSERT INTO bans (space_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")

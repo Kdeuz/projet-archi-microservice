@@ -565,3 +565,171 @@ async fn deletion_and_send_race_leaves_no_deadlock_and_an_anonymous_message(pool
             .unwrap();
     }
 }
+
+async fn rows(core: &Core, user: Uuid) -> (i64, i64, i64, i64) {
+    let q = |sql: &'static str| async move {
+        sqlx::query_scalar::<_, i64>(sql)
+            .bind(user)
+            .fetch_one(&core.pool)
+            .await
+            .unwrap()
+    };
+    (
+        q("SELECT count(*) FROM bans WHERE user_id = $1").await,
+        q("SELECT count(*) FROM alert_reports WHERE reporter_id = $1").await,
+        q("SELECT count(*) FROM moderation_alerts WHERE decided_by = $1").await,
+        q("SELECT count(*) FROM audit_log WHERE actor_id = $1 OR target_user_id = $1").await,
+    )
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn deleted_account_loses_bans_reports_and_decisions_and_replay_writes_nothing(pool: PgPool) {
+    let core = Core::new(pool).await;
+    let k = club(&core).await;
+    let s = k.space;
+    let ok = |r: Reply| assert!(r.status.is_success(), "{:?}", r.body);
+    ok(core
+        .call(
+            "PUT",
+            &format!("/spaces/{s}/members/{}/permissions", k.b),
+            k.a,
+            Some(json!({ "permissions": ["manage_messages"] })),
+        )
+        .await);
+    // B signale un message de C ; B décide l'alerte d'un message de A signalé par C.
+    let by_c: Uuid = core.say(k.c, k.conv, "de c").await.body["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let by_a: Uuid = core.say(k.a, k.conv, "de a").await.body["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    ok(core
+        .call(
+            "POST",
+            &format!("/conversations/{}/messages/{by_c}/reports", k.conv),
+            k.b,
+            None,
+        )
+        .await);
+    ok(core
+        .call(
+            "POST",
+            &format!("/conversations/{}/messages/{by_a}/reports", k.conv),
+            k.c,
+            None,
+        )
+        .await);
+    let alert: Uuid = sqlx::query_scalar("SELECT id FROM moderation_alerts WHERE message_id = $1")
+        .bind(by_a)
+        .fetch_one(&core.pool)
+        .await
+        .unwrap();
+    ok(core
+        .call(
+            "POST",
+            &format!("/spaces/{s}/alerts/{alert}/reject"),
+            k.b,
+            None,
+        )
+        .await);
+    // B banni d'un second serveur où il n'est pas membre.
+    let r = core
+        .call("POST", "/servers", k.a, Some(json!({ "name": "Autre" })))
+        .await;
+    let other: Uuid = r.body["space_id"].as_str().unwrap().parse().unwrap();
+    let r = core
+        .call("PUT", &format!("/spaces/{other}/bans/{}", k.t), k.a, None)
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    let r = core
+        .call("PUT", &format!("/spaces/{other}/bans/{}", k.b), k.a, None)
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    let before = rows(&core, k.b).await;
+    assert!(
+        before.0 == 1 && before.1 == 1 && before.2 == 1 && before.3 > 0,
+        "{before:?}"
+    );
+
+    let event = Core::event("identity.user.deleted", json!({ "user_id": k.b }));
+    assert!(core.process(&event).await);
+    assert_eq!(rows(&core, k.b).await, (0, 0, 0, 0));
+    let decider: Option<Uuid> =
+        sqlx::query_scalar("SELECT decided_by FROM moderation_alerts WHERE id = $1")
+            .bind(alert)
+            .fetch_one(&core.pool)
+            .await
+            .unwrap();
+    assert!(decider.is_none());
+    let status: String = sqlx::query_scalar("SELECT status FROM moderation_alerts WHERE id = $1")
+        .bind(alert)
+        .fetch_one(&core.pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "rejected");
+    // Les rôles et droits de B partent avec `members`.
+    let own: i64 = sqlx::query_scalar("SELECT count(*) FROM members WHERE user_id = $1")
+        .bind(k.b)
+        .fetch_one(&core.pool)
+        .await
+        .unwrap();
+    assert_eq!(own, 0);
+    // Les lignes d'audit restent, sous pseudonyme ; les bans des autres aussi.
+    assert_eq!(core.count("SELECT count(*) FROM bans").await, 1);
+    let kept: Vec<String> = sqlx::query_scalar(
+        "SELECT action FROM audit_log WHERE space_id = $1 ORDER BY created_at, id",
+    )
+    .bind(other)
+    .fetch_all(&core.pool)
+    .await
+    .unwrap();
+    assert_eq!(kept, ["member.banned", "member.banned"]);
+
+    // Rejeu : même effet nul.
+    let snapshot = (
+        core.count("SELECT count(*) FROM bans").await,
+        core.count("SELECT count(*) FROM alert_reports").await,
+        core.count("SELECT count(*) FROM audit_log").await,
+        core.count("SELECT count(*) FROM outbox_events").await,
+    );
+    assert!(!core.process(&event).await);
+    assert!(
+        core.process(&Core::event(
+            "identity.user.deleted",
+            json!({ "user_id": k.b }),
+        ))
+        .await
+    );
+    assert_eq!(
+        snapshot,
+        (
+            core.count("SELECT count(*) FROM bans").await,
+            core.count("SELECT count(*) FROM alert_reports").await,
+            core.count("SELECT count(*) FROM audit_log").await,
+            core.count("SELECT count(*) FROM outbox_events").await,
+        )
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn banning_a_deleted_account_writes_nothing(pool: PgPool) {
+    let core = Core::new(pool).await;
+    let k = club(&core).await;
+    assert!(core.delete_account(k.t).await);
+    let audit: i64 = core.count("SELECT count(*) FROM audit_log").await;
+    let r = core
+        .call(
+            "PUT",
+            &format!("/spaces/{}/bans/{}", k.space, k.t),
+            k.a,
+            None,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    assert_eq!(core.count("SELECT count(*) FROM bans").await, 0);
+    assert_eq!(core.count("SELECT count(*) FROM audit_log").await, audit);
+}
