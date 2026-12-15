@@ -72,7 +72,7 @@ Base : jetons clairs de la charte (`tokens.css`, `:root[data-theme="light"]`). D
 
 ## Gabarits de slide
 
-Aucune slide de section : on gagne du temps. La première slide d'une partie porte en plus, au-dessus du titre, le numéro et le nom de la partie en `label` `accent`, et sous le titre le message clé de `oral.md` en `statement`, avec un filet `accent` de 8 px à gauche.
+Aucune slide de section : on gagne du temps. La première slide d'une partie porte en plus, au-dessus du titre, le numéro et le nom de la partie en `label` `accent`, et sous le titre le message clé de `oral.md` en `statement`, avec un filet `accent` de 8 px à gauche. La partie 2 n'affiche pas de message clé.
 
 1. **Titre** : fond `band`. Logo centré (hauteur 160 px), sous-titre « Oral d'architecture microservices — ING3 », date, quatre prénoms.
 2. **Contenu** : titre, accroche en `lead` facultative, 1 à 4 puces. Une puce tient sur deux lignes au plus.

@@ -359,7 +359,6 @@ b { font-weight: 600; }
     color: var(--muted);
     margin-bottom: 36px;
 }
-.lead.tight-lead { margin-bottom: 24px; }
 .note {
     font-size: 26px;
     color: var(--muted);
@@ -491,7 +490,6 @@ b { font-weight: 600; }
 .tbl td { padding: 18px 20px 18px 0; border-bottom: 2px solid var(--border); vertical-align: top; }
 .tbl .num { text-align: right; font-variant-numeric: tabular-nums; font-family: var(--f-display); font-weight: 600; font-size: 40px; }
 .tbl th.num { font-family: var(--f-body); font-size: 22px; }
-.tbl.compact td { padding-top: 12px; padding-bottom: 12px; }
 .tbl tr.hl td { background: var(--accent-soft); }
 .tbl tr.hl td:first-child { box-shadow: inset 6px 0 0 var(--accent); padding-left: 16px; }
 .tbl .ok { color: var(--success); font-weight: 600; white-space: nowrap; }
@@ -681,7 +679,7 @@ b { font-weight: 600; }
 <section class="slide" data-part="1 · Choix du projet">
   <p class="part reveal">1 · Choix du projet</p>
   <h2 class="reveal">Racconnect</h2>
-  <p class="key reveal">Une messagerie du genre de Discord, pour des communautés de taille modeste, avec une modération plus forte.</p>
+  <p class="key reveal">Une messagerie du genre de Discord, pour des communautés de taille modeste.</p>
   <p class="lead reveal">Pour des communautés et des groupes d'amis. Trois lieux de discussion :</p>
   <div class="cards three lieux reveal">
     <div class="card"><span class="card-k">MP</span><span>Conversation à deux</span></div>
@@ -716,9 +714,8 @@ b { font-weight: 600; }
 <section class="slide" data-part="2 · Organisation et méthode">
   <p class="part reveal">2 · Organisation et méthode</p>
   <h2 class="reveal">La documentation</h2>
-  <p class="key reveal">On assume l'usage de l'IA. Les décisions sont les nôtres, écrites avant le code. L'IA exécute des plans qu'on écrit et relit.</p>
-  <p class="lead reveal tight-lead">Tout dans <code>docs/</code>. Le contrat : quel document, où, qui l'écrit.</p>
-  <table class="tbl compact">
+  <p class="lead reveal">Tout dans <code>docs/</code>. Le contrat : quel document, où, qui l'écrit.</p>
+  <table class="tbl">
     <thead><tr><th>Niveau</th><th>Document</th><th>Rôle</th></tr></thead>
     <tbody>
       <tr><td><b>Produit</b></td><td>brief, PRD</td><td>pour qui, quoi, OKR</td></tr>
