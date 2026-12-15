@@ -30,7 +30,7 @@ use crate::{
     members::{is_member, one_member},
     messages::parse_body,
     permissions::{self, Effective, Rank},
-    servers::same_set,
+    servers::{push_layouts_if_private, same_set},
     spaces::{
         lock_space, member_ids, parse_space_id, push_space_updated, require_owner, space_json,
         validation,
@@ -165,7 +165,9 @@ async fn deliver(
     }
     let after = permissions::all_members(tx, space_id).await?;
     let changed = permissions::changed(before, &after);
-    push_space_updated(tx, deliveries, space_id, &changed).await
+    push_space_updated(tx, deliveries, space_id, &changed).await?;
+    // Un rôle ou une attribution change ce que chaque membre lit (AD-60, E05-REQ-31).
+    push_layouts_if_private(tx, deliveries, space_id).await
 }
 
 /// `member.updated` vers chaque membre.
@@ -485,6 +487,7 @@ async fn set_default_permissions(
         // `server.default_permissions` change pour tous : chaque membre reçoit `space.updated`.
         let users = member_ids(&mut tx, space_id).await?;
         push_space_updated(&mut tx, &mut deliveries, space_id, &users).await?;
+        push_layouts_if_private(&mut tx, &mut deliveries, space_id).await?;
     }
     let space = space_json(&mut tx, &[space_id], me)
         .await?

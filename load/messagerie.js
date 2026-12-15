@@ -20,6 +20,8 @@ const TOTAL_USERS = 500;
 const SERVER_SIZE = 50;
 const SERVERS = TOTAL_USERS / SERVER_SIZE;
 const CHANNELS = 5;
+// Salons privés par serveur (E05-REQ-33) : réservés au rôle « charge », porté par la moitié paire des membres.
+const PRIVATE_CHANNELS = Number(__ENV.PRIVATE_CHANNELS || 1);
 const PASSWORD = 'charge-test-12';
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
@@ -39,6 +41,7 @@ const livraisonsServeurs500 = new Counter('livraisons_serveurs500');
 const envoisServeurs500 = new Counter('envois_serveurs500');
 const envoisRefusesServeurs500 = new Counter('envois_refuses_serveurs500');
 const fenetreServeurs500 = new Trend('fenetre_serveurs500');
+const fuitesSalonsPrives = new Counter('fuites_salons_prives');
 
 export const options = {
   setupTimeout: '900s',
@@ -93,6 +96,7 @@ export const options = {
     latence_serveurs50: ['p(95)<' + P95_MAX_MS],
     livraisons_serveurs50: ['count>0'],
     envois_refuses_serveurs50: ['count==0'],
+    fuites_salons_prives: ['count==0'],
   },
 };
 
@@ -141,6 +145,9 @@ function requestFriendship(from, username) {
 }
 
 export function setup() {
+  if (!Number.isInteger(PRIVATE_CHANNELS) || PRIVATE_CHANNELS < 0 || PRIVATE_CHANNELS > CHANNELS - 1) {
+    fail(`PRIVATE_CHANNELS = ${PRIVATE_CHANNELS} : entier de 0 à ${CHANNELS - 1} attendu`);
+  }
   const prefix = Date.now().toString(36);
   const users = [];
   for (let i = 0; i < TOTAL_USERS; i++) {
@@ -216,7 +223,33 @@ export function setup() {
       }
       if (!joined) fail(`profil ${users[i].username} jamais copié dans core`);
     }
-    for (let i = first; i < first + SERVER_SIZE; i++) users[i].server_channels = channels;
+    // Salons privés : les PRIVATE_CHANNELS premiers, réservés au rôle « charge » (AD-60), donné à la
+    // moitié paire des membres. Le propriétaire (rang 0) lit tout.
+    const hidden = channels.slice(0, PRIVATE_CHANNELS);
+    if (hidden.length > 0) {
+      const role = api('POST', 'core', `/servers/${sid}/roles`, { name: 'charge', permissions: [] }, creator.token);
+      expect(role, [201], 'création du rôle');
+      const roleId = role.json('role_id');
+      for (const ch of hidden) {
+        expect(
+          api('PUT', 'core', `/servers/${sid}/channels/${ch}/access`, { private: true, role_ids: [roleId] }, creator.token),
+          [200],
+          'salon privé',
+        );
+      }
+      for (let i = first + 2; i < first + SERVER_SIZE; i += 2) {
+        expect(
+          api('PUT', 'core', `/spaces/${sid}/members/${users[i].user_id}/roles`, { role_ids: [roleId] }, creator.token),
+          [200],
+          'attribution du rôle',
+        );
+      }
+    }
+    for (let i = first; i < first + SERVER_SIZE; i++) {
+      const reads = (i - first) % 2 === 0;
+      users[i].server_channels = reads ? channels : channels.filter((ch) => !hidden.includes(ch));
+      users[i].hidden_channels = reads ? [] : hidden;
+    }
   }
   return users.map((u) => ({
     user_id: u.user_id,
@@ -224,6 +257,7 @@ export function setup() {
     conversation_id: u.conversation_id,
     group_conversation_id: u.group_conversation_id,
     server_channels: u.server_channels,
+    hidden_channels: u.hidden_channels || [],
   }));
 }
 
@@ -386,6 +420,8 @@ function serverPhase(me, metrics) {
   return openSocket(
     me,
     (message) => {
+      // INV-2 : aucune trame d'un salon que ce membre ne lit pas.
+      if (me.hidden_channels.includes(message.conversation_id)) fuitesSalonsPrives.add(1);
       if (!me.server_channels.includes(message.conversation_id) || message.author_id === me.user_id) return;
       const m = /^t=(\d+)$/.exec(message.content || '');
       if (m) {
@@ -397,7 +433,7 @@ function serverPhase(me, metrics) {
       metrics.fenetre.add(Date.now());
       setTimeout(() => {
         timer = setInterval(() => {
-          const channel = me.server_channels[(index + k++) % CHANNELS];
+          const channel = me.server_channels[(index + k++) % me.server_channels.length];
           metrics.envois.add(1);
           send({ token: me.token, conversation_id: channel }, 't=' + Date.now()).then((res) => {
             if (res.status !== 201) metrics.refuses.add(1);
@@ -481,13 +517,18 @@ export function handleSummary(data) {
   const t500 = tierSummary(data, 500);
   for (const [k, v] of Object.entries(t50)) summary['servers50_' + k] = v;
   for (const [k, v] of Object.entries(t500)) summary['servers500_' + k] = v;
+  summary.private_channels_per_server = PRIVATE_CHANNELS;
+  const leaks = data.metrics.fuites_salons_prives;
+  summary.private_channel_leaks = leaks && leaks.values ? leaks.values.count : 0;
   summary.servers50_threshold_ok =
-    t50.p95_ms !== null && t50.count > 0 && t50.refused_sends === 0 && t50.p95_ms < P95_MAX_MS;
+    t50.p95_ms !== null && t50.count > 0 && t50.refused_sends === 0 && t50.p95_ms < P95_MAX_MS &&
+    summary.private_channel_leaks === 0;
   return {
     '/out/summary.json': JSON.stringify(summary, null, 2),
     stdout: `\nlatence_livraison : p95=${p95} ms, ${count} mesures, seuil ${summary.threshold} : ${summary.threshold_ok ? 'ok' : 'dépassé'}\n` +
       `latence_groupes : p95=${gp95} ms, ${gcount} mesures, seuil ${summary.threshold} : ${summary.groups_threshold_ok ? 'ok' : 'dépassé'}\n` +
       `latence_serveurs50 : p95=${t50.p95_ms} ms, ${t50.count} mesures, ${t50.sends} envois, seuil ${summary.threshold} : ${summary.servers50_threshold_ok ? 'ok' : 'dépassé'}\n` +
-      `latence_serveurs500 : p95=${t500.p95_ms} ms, ${t500.count} mesures, ${t500.sends} envois, sans seuil\n`,
+      `latence_serveurs500 : p95=${t500.p95_ms} ms, ${t500.count} mesures, ${t500.sends} envois, sans seuil\n` +
+      `fuites_salons_prives : ${summary.private_channel_leaks} (${PRIVATE_CHANNELS} salon privé par serveur)\n`,
   };
 }

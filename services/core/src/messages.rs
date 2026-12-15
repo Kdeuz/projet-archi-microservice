@@ -121,6 +121,12 @@ pub(crate) async fn begin(
                 if !exists {
                     return Err(not_found());
                 }
+                // AD-60 : la lecture du salon se relit sous le verrou (retrait d'accès concurrent).
+                if !crate::conversations::reads_channel(&mut *tx, access.conversation_id, access.me)
+                    .await?
+                {
+                    return Err(not_found());
+                }
             }
         }
     }

@@ -73,12 +73,15 @@ if [ -s load/out/summary.json ]; then
   s500_count=$(jq -r '.servers500_count // 0' load/out/summary.json)
   s500_sends=$(jq -r '.servers500_sends // 0' load/out/summary.json)
   s500_refused=$(jq -r '.servers500_refused_sends // 0' load/out/summary.json)
+  private_per_server=$(jq -r '.private_channels_per_server // 0' load/out/summary.json)
+  private_leaks=$(jq -r '.private_channel_leaks // 0' load/out/summary.json)
   s500_from=$(jq -r '.servers500_window_start_ms // empty | floor' load/out/summary.json)
   s500_to=$(jq -r '.servers500_window_end_ms // empty | floor' load/out/summary.json)
 else
   p95=""; count=0; threshold="p(95)<$P95_MAX_MS"; threshold_ok=false; refused=0
   gp95=""; gcount=0; gthreshold_ok=false; grefused=0
   s50_p95=""; s50_count=0; s50_sends=0; s50_refused=0; s50_from=""; s50_to=""; s50_ok=false
+  private_per_server=0; private_leaks=0
   s500_p95=""; s500_count=0; s500_sends=0; s500_refused=0; s500_from=""; s500_to=""
 fi
 s50_conn=$(conn_in_window "$s50_from" "$s50_to")
@@ -148,6 +151,8 @@ cat > "$report" <<REPORT
 | Envois refusés, serveurs (500) | $s500_refused |
 | Connexions max, serveurs (50) (OKR-2) | $(tier_conn "$s50_conn") |
 | Connexions max, serveurs (500) (OKR-2) | $(tier_conn "$s500_conn") |
+| Salons privés par serveur (sur 5) | $private_per_server |
+| Fuites de salons privés (INV-2, cible 0) | $private_leaks |
 | Seuil serveurs (50) | \`p(95)<$P95_MAX_MS\` : $(ok_word "$s50_ok") (OKR-1 Passable : 1000 ms) |
 | Déclencheur de l'ADR (livraison par conversation) | $adr_line |
 | Seuil MP | \`$threshold\` : $(ok_word "$threshold_ok") (OKR-1 Passable : 1000 ms) |

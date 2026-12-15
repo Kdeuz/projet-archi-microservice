@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use crate::{
     audit,
-    conversations::{internal, not_found},
+    conversations::{internal, not_found, reads_channel_sql},
     delivery::Deliveries,
     messages::parse_body,
     profiles,
@@ -44,6 +44,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/servers/{space_id}/channels/{conversation_id}",
             patch(rename_channel).delete(remove_channel),
+        )
+        .route(
+            "/servers/{space_id}/channels/{conversation_id}/access",
+            axum::routing::put(put_access),
         )
         .route("/servers/{space_id}/categories", post(create_category))
         .route(
@@ -145,7 +149,9 @@ pub(crate) async fn layout_json(conn: &mut PgConnection, space_id: Uuid) -> Resu
     .await
     .map_err(internal)?;
     let channels = sqlx::query(
-        "SELECT ch.conversation_id, ch.name, ch.category_id, ch.position \
+        "SELECT ch.conversation_id, ch.name, ch.category_id, ch.position, ch.private, \
+                COALESCE((SELECT array_agg(cr.role_id ORDER BY cr.role_id) FROM channel_roles cr \
+                          WHERE cr.conversation_id = ch.conversation_id), '{}') AS role_ids \
          FROM channels ch JOIN conversations c ON c.id = ch.conversation_id \
          LEFT JOIN categories cat ON cat.id = ch.category_id \
          WHERE c.space_id = $1 \
@@ -169,8 +175,90 @@ pub(crate) async fn layout_json(conn: &mut PgConnection, space_id: Uuid) -> Resu
             "name": r.get::<String, _>("name"),
             "category_id": r.get::<Option<Uuid>, _>("category_id"),
             "position": r.get::<i32, _>("position"),
+            "private": r.get::<bool, _>("private"),
+            "role_ids": r.get::<Vec<Uuid>, _>("role_ids"),
         })).collect::<Vec<_>>(),
     }))
+}
+
+/// Organisation réduite aux salons de `readable` ; les catégories restent toutes visibles.
+fn filter_layout(layout: &Value, readable: &HashSet<Uuid>) -> Value {
+    let mut out = layout.clone();
+    if let Some(channels) = out["channels"].as_array_mut() {
+        channels.retain(|c| {
+            c["conversation_id"]
+                .as_str()
+                .and_then(|id| id.parse::<Uuid>().ok())
+                .is_some_and(|id| readable.contains(&id))
+        });
+    }
+    out
+}
+
+/// Comme `push_layouts`, seulement si le serveur a un salon privé : sans lui, ni un rôle, ni un
+/// droit, ni un transfert de propriété ne change ce que lit un membre.
+pub(crate) async fn push_layouts_if_private(
+    tx: &mut PgConnection,
+    deliveries: &mut Deliveries,
+    space_id: Uuid,
+) -> Result<(), Problem> {
+    let has_private: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM channels ch JOIN conversations c ON c.id = ch.conversation_id \
+         WHERE c.space_id = $1 AND ch.private)",
+    )
+    .bind(space_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(internal)?;
+    if has_private {
+        push_layouts(tx, deliveries, space_id).await?;
+    }
+    Ok(())
+}
+
+/// `server.layout.updated` à chaque membre, avec les seuls salons qu'il lit (AD-60). Une lecture
+/// de l'organisation, une lecture des couples `(membre, salon)` lus.
+pub(crate) async fn push_layouts(
+    tx: &mut PgConnection,
+    deliveries: &mut Deliveries,
+    space_id: Uuid,
+) -> Result<(), Problem> {
+    // Un groupe n'a ni salon ni organisation.
+    let server: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM servers WHERE space_id = $1)")
+            .bind(space_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(internal)?;
+    if !server {
+        return Ok(());
+    }
+    let layout = layout_json(&mut *tx, space_id).await?;
+    let users = member_ids(&mut *tx, space_id).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT m.user_id, ch.conversation_id FROM members m \
+         JOIN conversations c ON c.space_id = m.space_id \
+         JOIN channels ch ON ch.conversation_id = c.id \
+         WHERE m.space_id = $1 AND {}",
+        reads_channel_sql("ch", "m.user_id")
+    )))
+    .bind(space_id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(internal)?;
+    let mut readable: HashMap<Uuid, HashSet<Uuid>> = HashMap::new();
+    for r in &rows {
+        readable
+            .entry(r.get("user_id"))
+            .or_default()
+            .insert(r.get("conversation_id"));
+    }
+    let none = HashSet::new();
+    for user in users {
+        let view = filter_layout(&layout, readable.get(&user).unwrap_or(&none));
+        deliveries.push(user, "server.layout.updated", json!({ "layout": view }));
+    }
+    Ok(())
 }
 
 /// `GET /servers/{space_id}/channels` : non-membre ou groupe, `404`.
@@ -193,18 +281,20 @@ async fn list_channels(
     if !member {
         return Err(not_found());
     }
-    let layout = layout_json(&mut conn, space_id).await?;
-    let rows = sqlx::query(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT c.id, c.seq, COALESCE(rm.last_read_seq, 0) AS last_read_seq \
          FROM conversations c JOIN channels ch ON ch.conversation_id = c.id \
          LEFT JOIN read_markers rm ON rm.conversation_id = c.id AND rm.user_id = $2 \
-         WHERE c.space_id = $1 ORDER BY c.id",
-    )
+         WHERE c.space_id = $1 AND {} ORDER BY c.id",
+        reads_channel_sql("ch", "$2")
+    )))
     .bind(space_id)
     .bind(auth.user_id)
     .fetch_all(&mut *conn)
     .await
     .map_err(internal)?;
+    let readable: HashSet<Uuid> = rows.iter().map(|r| r.get("id")).collect();
+    let layout = filter_layout(&layout_json(&mut conn, space_id).await?, &readable);
     let channels: Vec<Value> = rows
         .iter()
         .map(|r| {
@@ -264,12 +354,9 @@ async fn commit_layout(
     space_id: Uuid,
 ) -> Result<Value, Problem> {
     let layout = layout_json(&mut tx, space_id).await?;
-    let users = member_ids(&mut tx, space_id).await?;
-    tx.commit().await.map_err(internal)?;
     let mut deliveries = Deliveries::default();
-    for user in users {
-        deliveries.push(user, "server.layout.updated", json!({ "layout": layout }));
-    }
+    push_layouts(&mut tx, &mut deliveries, space_id).await?;
+    tx.commit().await.map_err(internal)?;
     deliveries.publish(&state.nats).await;
     Ok(layout)
 }
@@ -720,7 +807,86 @@ async fn transfer_owner(
     let users = member_ids(&mut tx, space_id).await?;
     let mut deliveries = Deliveries::default();
     push_space_updated(&mut tx, &mut deliveries, space_id, &users).await?;
+    push_layouts_if_private(&mut tx, &mut deliveries, space_id).await?;
     tx.commit().await.map_err(internal)?;
     deliveries.publish(&state.nats).await;
     Ok(Json(space))
+}
+
+#[derive(Deserialize)]
+struct AccessBody {
+    private: bool,
+    #[serde(default)]
+    role_ids: Vec<Uuid>,
+}
+
+/// `PUT /servers/{space_id}/channels/{conversation_id}/access` : propriétaire seul (AD-60).
+async fn put_access(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((raw, raw_channel)): Path<(String, String)>,
+    body: Bytes,
+) -> Result<Json<Value>, Problem> {
+    let me = auth.user_id;
+    let (mut tx, space_id) = owner_tx(&state, &raw, me).await?;
+    let conversation_id = path_id(&raw_channel)?;
+    channel_category(&mut tx, space_id, conversation_id).await?;
+    let AccessBody { private, role_ids } = parse_body(&body)?;
+    let role_ids: Vec<Uuid> = if private {
+        role_ids
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if !role_ids.is_empty() {
+        let found: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM roles WHERE space_id = $1 AND id = ANY($2)")
+                .bind(space_id)
+                .bind(&role_ids)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(internal)?;
+        if found != role_ids.len() as i64 {
+            return Err(validation("role_ids"));
+        }
+    }
+    sqlx::query("UPDATE channels SET private = $2 WHERE conversation_id = $1")
+        .bind(conversation_id)
+        .bind(private)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    sqlx::query("DELETE FROM channel_roles WHERE conversation_id = $1")
+        .bind(conversation_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    sqlx::query(
+        "INSERT INTO channel_roles (conversation_id, role_id) SELECT $1, UNNEST($2::uuid[])",
+    )
+    .bind(conversation_id)
+    .bind(&role_ids)
+    .execute(&mut *tx)
+    .await
+    .map_err(internal)?;
+    audit::record_details(
+        &mut tx,
+        space_id,
+        me,
+        "channel.access_changed",
+        None,
+        None,
+        json!({ "conversation_id": conversation_id, "private": private, "role_ids": role_ids }),
+    )
+    .await?;
+    let layout = layout_json(&mut tx, space_id).await?;
+    let channel = pick(&layout, "channels", "conversation_id", conversation_id)?;
+    let mut deliveries = Deliveries::default();
+    push_layouts(&mut tx, &mut deliveries, space_id).await?;
+    tx.commit().await.map_err(internal)?;
+    deliveries.publish(&state.nats).await;
+    Ok(Json(channel))
 }
