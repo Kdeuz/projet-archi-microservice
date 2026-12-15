@@ -6,7 +6,7 @@ version: 1.1.0
 category: delivery
 status: final
 created: "2026-12-14"
-updated: "2026-12-14"
+updated: "2026-12-15"
 companions:
   - contract.yaml
 sources:
@@ -21,6 +21,7 @@ sources:
   - "arch-epic de E09, branche origin/docs/arch-epic-moderation-automatique (commit 456bed4), section Story seam contracts"
   - "code : services/core, crates/common (commit 48c904d)"
   - "réponses du porteur du produit (session du 2026-12-14)"
+  - docs/adr/ADR-0007-rang-plancher-des-droits-en-propre.md
 ---
 
 # Droits et modération manuelle — Arch-epic de E05
@@ -224,13 +225,13 @@ flowchart TD
   A -- oui --> K{genre}
   K -- serveur --> O{propriétaire ?}
   O -- oui --> T[tous les droits, rang sommet]
-  O -- non --> S[default_permissions ∪ droits des rôles ∪ droits en propre ; rang = max des positions de ses rôles ; sans rôle, 1 avec un droit en propre, 0 sinon]
+  O -- non --> S[default_permissions ∪ droits des rôles ∪ droits en propre ; rang = max des positions de ses rôles, plus 1 ; sans rôle, 1 avec un droit en propre, 0 sinon]
   K -- groupe --> G{admin ?}
   G -- oui --> T
   G -- non --> H[droits en propre, plus invite_members si add_policy = all_members ; rang 1 avec un droit en propre, 0 sinon]
 ```
 
-**Hiérarchie** (AD-59). Un acteur agit sur un membre cible si l'acteur est au sommet, ou si son rang dépasse strictement celui de la cible. La cible au sommet n'est jamais atteinte. La règle vaut pour le muet, l'exclusion, le bannissement, les rôles et les droits en propre de la cible. Un acteur règle, attribue ou supprime un rôle de position strictement inférieure à son rang. Un acteur n'accorde que des droits qu'il détient.
+**Hiérarchie** (AD-59). Un acteur agit sur un membre cible si l'acteur est au sommet, ou si son rang dépasse strictement celui de la cible. La cible au sommet n'est jamais atteinte. La règle vaut pour le muet, l'exclusion, le bannissement, les rôles et les droits en propre de la cible. Le rang d'un rôle vaut sa position plus 1. Un acteur règle, attribue ou supprime un rôle de rang strictement inférieur au sien. Un acteur n'accorde que des droits qu'il détient.
 
 **Salon privé** (AD-60).
 
@@ -340,15 +341,15 @@ Numérotation : les `AD-n` de E05 commencent à `AD-58`. L'arch-epic de E04 s'ar
 - **Binds:** E05, E10
 - **Prevents:** un modérateur qui sanctionne son supérieur ; un membre qui s'accorde un droit qu'on ne lui a pas donné ; deux ordres des rôles.
 - **Rule:** un rôle appartient à un serveur. Sa position va de 1 à n, unique dans le serveur ; un nouveau rôle prend la position 1 et décale les autres.
-- **Rule:** le rang d'un membre de serveur est la plus haute position de ses rôles. Sans rôle, il vaut 1 avec un droit en propre, 0 sinon. Le propriétaire est au sommet.
+- **Rule:** le rang d'un rôle vaut sa position plus 1. Le rang d'un membre de serveur est le plus haut rang de ses rôles. Sans rôle, il vaut 1 avec un droit en propre, 0 sinon. Les droits en propre restent ainsi sous tous les rôles, et une création ou une suppression de rôle ne change aucune comparaison entre membres ([ADR-0007](../../../../adr/ADR-0007-rang-plancher-des-droits-en-propre.md)). Le propriétaire est au sommet.
 - **Rule:** les droits de `default_permissions` ne donnent aucun rang : un droit de sanction accordé à tous n'agit que pour un membre de rang 1 ou plus.
 - **Rule:** le rang d'un membre de groupe vaut 1 s'il a un droit en propre, 0 sinon. L'admin est au sommet.
 - **Rule:** un acteur agit sur un membre si l'acteur est au sommet, ou si son rang dépasse strictement celui du membre.
-- **Rule:** un acteur règle, attribue ou supprime un rôle de position strictement inférieure à son rang.
+- **Rule:** un acteur règle, attribue ou supprime un rôle de rang strictement inférieur au sien.
 - **Rule:** un acteur n'accorde, à un rôle ou à un membre, que des droits qu'il détient.
 - **Rule:** seul le propriétaire réécrit l'ordre des rôles. Une liste qui ne contient pas exactement les rôles courants répond `409 roles_outdated`.
 - **Rule:** un serveur compte 50 rôles au plus ; au-delà, `409 roles_full`.
-- **Why:** choix du porteur du produit du 2026-12-14. Le rang de groupe vient de ce choix : un groupe n'a aucun rôle.
+- **Why:** choix du porteur du produit du 2026-12-14. Le rang de groupe vient de ce choix : un groupe n'a aucun rôle. Le plancher des droits en propre vient de [ADR-0007](../../../../adr/ADR-0007-rang-plancher-des-droits-en-propre.md), choix du 2026-12-15.
 
 ### AD-60 — Salons privés réservés à des rôles
 
@@ -422,7 +423,7 @@ Numérotation : les `AD-n` de E05 commencent à `AD-58`. L'arch-epic de E04 s'ar
 - **Binds:** E05
 - **Prevents:** un client qui affiche une action que `core` refuse ; un client qui garde un droit retiré.
 - **Rule:** `space` porte `my_permissions` et `my_rank` de l'appelant.
-- **Rule:** après un changement de rôle, d'attribution, de droit en propre ou de `default_permissions`, `core` livre `space.updated` à chaque membre dont les droits changent.
+- **Rule:** après un changement de rôle, d'attribution, de droit en propre ou de `default_permissions`, `core` livre `space.updated` à chaque membre dont les droits ou le rang changent.
 - **Rule:** `member` porte `role_ids`, `permissions` et `muted_until`.
 - **Rule:** le client cache une action sans droit ; `core` décide toujours (INV-1).
 
