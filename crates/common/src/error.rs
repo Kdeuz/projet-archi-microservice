@@ -52,6 +52,8 @@ pub enum ProblemCode {
     InviteExpired,
     MemberMuted,
     Banned,
+    ReactionsFull,
+    PinsFull,
 }
 
 impl ProblemCode {
@@ -100,6 +102,8 @@ impl ProblemCode {
             Self::InviteExpired => "invite_expired",
             Self::MemberMuted => "member_muted",
             Self::Banned => "banned",
+            Self::ReactionsFull => "reactions_full",
+            Self::PinsFull => "pins_full",
         }
     }
 
@@ -126,6 +130,8 @@ impl ProblemCode {
             | Self::RolesOutdated
             | Self::AlertClosed
             | Self::OwnerCannotLeave
+            | Self::ReactionsFull
+            | Self::PinsFull
             | Self::MessageRemoved => StatusCode::CONFLICT,
             Self::InvalidCredentials | Self::Unauthenticated => StatusCode::UNAUTHORIZED,
             Self::AccountUnverified
@@ -193,6 +199,8 @@ impl ProblemCode {
             Self::InviteExpired => "Invite expired",
             Self::MemberMuted => "Member muted",
             Self::Banned => "Banned",
+            Self::ReactionsFull => "Reactions full",
+            Self::PinsFull => "Pins full",
         }
     }
 }

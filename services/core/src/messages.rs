@@ -21,7 +21,7 @@ use uuid::Uuid;
 use crate::{
     audit,
     conversations::{
-        Access, Scope, friends, internal, message_columns, message_json, not_found, recipients,
+        Access, Message, Scope, friends, internal, message_columns, not_found, recipients,
     },
     delivery::Deliveries,
     moderation::Verdict,
@@ -152,7 +152,7 @@ pub(crate) async fn begin(
 }
 
 /// Amitié acceptée requise (AD-31) : sans autre participant, jamais.
-async fn require_friends(tx: &mut PgConnection, access: &Access) -> Result<(), Problem> {
+pub(crate) async fn require_friends(tx: &mut PgConnection, access: &Access) -> Result<(), Problem> {
     if matches!(access.scope, Scope::Group { .. } | Scope::Channel { .. }) {
         return Ok(());
     }
@@ -170,7 +170,7 @@ pub(crate) async fn bump_seq(tx: &mut PgConnection, conversation_id: Uuid) -> Re
         .map_err(internal)
 }
 
-pub(crate) async fn fetch_message(tx: &mut PgConnection, id: Uuid) -> Result<Value, Problem> {
+pub(crate) async fn fetch_message(tx: &mut PgConnection, id: Uuid) -> Result<Message, Problem> {
     let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {} FROM messages m WHERE m.id = $1",
         message_columns("m")
@@ -179,7 +179,7 @@ pub(crate) async fn fetch_message(tx: &mut PgConnection, id: Uuid) -> Result<Val
     .fetch_one(tx)
     .await
     .map_err(internal)?;
-    Ok(message_json(&row))
+    Ok(Message::from_row(&row))
 }
 
 /// `kind` (`message.created` ou `message.updated`) aux destinataires lus dans la transaction,
@@ -190,14 +190,14 @@ pub(crate) async fn publish(
     users: Vec<Uuid>,
     kind: &str,
     seq: i64,
-    message: &Value,
+    message: &Message,
 ) {
     let mut deliveries = Deliveries::default();
     for user in users {
         deliveries.push(
             user,
             kind,
-            json!({ "conversation_id": access.conversation_id, "seq": seq, "message": message }),
+            json!({ "conversation_id": access.conversation_id, "seq": seq, "message": message.view(user) }),
         );
     }
     deliveries.publish(&state.nats).await;
@@ -211,10 +211,10 @@ async fn deliver(
     users: Vec<Uuid>,
     kind: &str,
     seq: i64,
-    message: &Value,
+    message: &Message,
 ) {
     if matches!(access.scope, Scope::Channel { .. }) {
-        match state.moderation.gate(message) {
+        match state.moderation.gate(&message.view(access.me)) {
             Verdict::Deliver => publish(state, access, users, kind, seq, message).await,
         }
     } else {
@@ -251,7 +251,7 @@ async fn send(
     if let Some(id) = existing {
         let message = fetch_message(&mut tx, id).await?;
         tx.commit().await.map_err(internal)?;
-        return Ok((StatusCode::CREATED, Json(message)).into_response());
+        return Ok((StatusCode::CREATED, Json(message.view(access.me))).into_response());
     }
     check_content(&content, state.config.message_max_chars)?;
     require_friends(&mut tx, &access).await?;
@@ -274,7 +274,7 @@ async fn send(
     let users = recipients(&mut tx, &access).await?;
     tx.commit().await.map_err(internal)?;
     deliver(&state, &access, users, "message.created", seq, &message).await;
-    Ok((StatusCode::CREATED, Json(message)).into_response())
+    Ok((StatusCode::CREATED, Json(message.view(access.me))).into_response())
 }
 
 /// Message de la conversation verrouillé : `(auteur, état)`. Absent ou ailleurs : `404`.
@@ -333,7 +333,7 @@ async fn edit(
     let users = recipients(&mut tx, &access).await?;
     tx.commit().await.map_err(internal)?;
     deliver(&state, &access, users, "message.updated", seq, &message).await;
-    Ok(Json(message))
+    Ok(Json(message.view(access.me)))
 }
 
 /// `DELETE /conversations/{id}/messages/{message_id}` : sans contrôle d'amitié.
@@ -364,11 +364,28 @@ async fn delete(
     .execute(&mut *tx)
     .await
     .map_err(internal)?;
+    erase_rich(&mut tx, id).await?;
     let message = fetch_message(&mut tx, id).await?;
     let users = recipients(&mut tx, &access).await?;
     tx.commit().await.map_err(internal)?;
     publish(&state, &access, users, "message.updated", seq, &message).await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Efface ce que le message porte de riche (INV-7) : réactions et épingle. À appeler dans la
+/// transaction de la suppression ou du retrait, après la mise à jour de l'état.
+pub(crate) async fn erase_rich(tx: &mut PgConnection, message_id: Uuid) -> Result<(), Problem> {
+    sqlx::query("DELETE FROM message_reactions WHERE message_id = $1")
+        .bind(message_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    sqlx::query("UPDATE messages SET pinned_at = NULL, pinned_by = NULL WHERE id = $1")
+        .bind(message_id)
+        .execute(tx)
+        .await
+        .map_err(internal)?;
+    Ok(())
 }
 
 /// Retrait d'un message `sent` ou `edited` (AD-41) : contenu effacé, `seq` avancé, ligne
@@ -380,7 +397,7 @@ pub(crate) async fn remove_message(
     conversation_id: Uuid,
     message_id: Uuid,
     actor: Uuid,
-) -> Result<Option<(i64, Value)>, Problem> {
+) -> Result<Option<(i64, Message)>, Problem> {
     let state: Option<String> = sqlx::query_scalar(
         "SELECT state FROM messages WHERE id = $1 AND conversation_id = $2 FOR UPDATE",
     )
@@ -402,6 +419,7 @@ pub(crate) async fn remove_message(
     .execute(&mut *tx)
     .await
     .map_err(internal)?;
+    erase_rich(tx, message_id).await?;
     audit::record(
         tx,
         space_id,
@@ -461,7 +479,7 @@ fn int_param(raw: &Option<String>, field: &str) -> Result<Option<i64>, Problem> 
 }
 
 /// Lecture cohérente : `seq` et messages d'une même vue `REPEATABLE READ`.
-async fn snapshot(state: &AppState) -> Result<Transaction<'static, Postgres>, Problem> {
+pub(crate) async fn snapshot(state: &AppState) -> Result<Transaction<'static, Postgres>, Problem> {
     let mut tx = state.pool.begin().await.map_err(internal)?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         .execute(&mut *tx)
@@ -506,7 +524,10 @@ async fn history(
     .await
     .map_err(internal)?;
     tx.commit().await.map_err(internal)?;
-    let messages: Vec<Value> = rows.iter().map(message_json).collect();
+    let messages: Vec<Value> = rows
+        .iter()
+        .map(|r| Message::from_row(r).view(access.me))
+        .collect();
     Ok(Json(json!({ "messages": messages, "seq": seq })))
 }
 
@@ -547,7 +568,9 @@ async fn changes(
     let messages: Vec<Value> = if reset {
         vec![]
     } else {
-        rows.iter().map(message_json).collect()
+        rows.iter()
+            .map(|r| Message::from_row(r).view(access.me))
+            .collect()
     };
     Ok(Json(
         json!({ "seq": seq, "reset": reset, "messages": messages }),
