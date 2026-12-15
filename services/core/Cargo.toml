@@ -16,6 +16,7 @@ path = "src/main.rs"
 async-nats.workspace = true
 axum = { workspace = true, features = ["default"] }
 common.workspace = true
+emojis.workspace = true
 futures-util.workspace = true
 governor.workspace = true
 rand.workspace = true

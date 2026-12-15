@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use crate::{
     audit,
-    conversations::{Access, Scope, internal, not_found, reads_channel, recipients},
+    conversations::{Access, Message, Scope, internal, not_found, reads_channel, recipients},
     delivery::Deliveries,
     messages::{Write, begin, fetch_message, lock_message, publish, remove_message},
     permissions,
@@ -209,7 +209,7 @@ pub struct Decided {
     pub conversation_id: Uuid,
     pub message_id: Uuid,
     /// `(seq, message)` quand le message vient d'être retiré.
-    pub removed: Option<(i64, Value)>,
+    pub removed: Option<(i64, Message)>,
 }
 
 async fn decide(
@@ -291,7 +291,11 @@ pub async fn reject(
 }
 
 /// Alerte au format du contrat. Aucun identifiant de reporter : seulement leur nombre.
-pub(crate) async fn alert_json(conn: &mut PgConnection, alert_id: Uuid) -> Result<Value, Problem> {
+pub(crate) async fn alert_json(
+    conn: &mut PgConnection,
+    alert_id: Uuid,
+    viewer: Uuid,
+) -> Result<Value, Problem> {
     let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT a.id, a.space_id, a.conversation_id, a.message_id, a.source, a.reason, a.classes, \
                 a.max_score, a.model_version, a.status, a.decided_by, \
@@ -310,7 +314,7 @@ pub(crate) async fn alert_json(conn: &mut PgConnection, alert_id: Uuid) -> Resul
         "alert_id": row.get::<Uuid, _>("id"),
         "space_id": row.get::<Uuid, _>("space_id"),
         "conversation_id": row.get::<Uuid, _>("conversation_id"),
-        "message": message,
+        "message": message.view(viewer),
         "source": row.get::<String, _>("source"),
         "reason": row.get::<String, _>("reason"),
         "classes": row.get::<Vec<String>, _>("classes"),
@@ -371,9 +375,9 @@ async fn alert_frames(
     conversation_id: Uuid,
     alert_id: Uuid,
 ) -> Result<Deliveries, Problem> {
-    let alert = alert_json(conn, alert_id).await?;
     let mut deliveries = Deliveries::default();
     for user in moderators(conn, space_id, conversation_id).await? {
+        let alert = alert_json(conn, alert_id, user).await?;
         deliveries.push(user, "alert.updated", json!({ "alert": alert }));
     }
     Ok(deliveries)
@@ -489,7 +493,7 @@ async fn list(
     .map_err(internal)?;
     let mut alerts = Vec::with_capacity(ids.len());
     for id in ids {
-        alerts.push(alert_json(&mut conn, id).await?);
+        alerts.push(alert_json(&mut conn, id, auth.user_id).await?);
     }
     Ok(Json(json!({ "alerts": alerts })))
 }
@@ -516,7 +520,7 @@ async fn read(
     if !reads_conversation(&mut conn, conversation_id, auth.user_id).await? {
         return Err(not_found());
     }
-    Ok(Json(alert_json(&mut conn, alert_id).await?))
+    Ok(Json(alert_json(&mut conn, alert_id, auth.user_id).await?))
 }
 
 async fn decision(

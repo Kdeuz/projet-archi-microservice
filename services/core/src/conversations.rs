@@ -220,39 +220,79 @@ pub(crate) async fn friends(tx: &mut PgConnection, pair: Pair) -> Result<bool, P
     .map_err(internal)
 }
 
-/// Colonnes d'un message, à lire avec `message_json`. Le contenu d'un message supprimé ou retiré est
-/// forcé à `NULL` même si la contrainte de la table l'interdit déjà (INV-7).
+/// Colonnes d'un message, à lire avec `Message::from_row`. Le contenu d'un message supprimé ou
+/// retiré est forcé à `NULL` même si la contrainte de la table l'interdit déjà (INV-7).
+/// `reactions` : `[{ emoji, count, users }]` en texte JSON, trié par la première réaction de
+/// chaque emoji puis par emoji.
 pub(crate) fn message_columns(alias: &str) -> String {
     format!(
         "{a}.id, {a}.conversation_id, {a}.seq, {a}.last_change_seq, {a}.author_id, {a}.state, \
          CASE WHEN {a}.state IN ('deleted', 'removed') THEN NULL ELSE {a}.content END AS content, \
-         {c} AS created_at, {e} AS edited_at, {d} AS deleted_at",
+         {c} AS created_at, {e} AS edited_at, {d} AS deleted_at, {p} AS pinned_at, \
+         (SELECT COALESCE(jsonb_agg(jsonb_build_object('emoji', g.emoji, 'count', g.n, 'users', g.users) \
+                                    ORDER BY g.first_at, g.emoji), '[]'::jsonb)::text \
+          FROM (SELECT r.emoji, count(*) AS n, min(r.created_at) AS first_at, \
+                       jsonb_agg(r.user_id) AS users \
+                FROM message_reactions r WHERE r.message_id = {a}.id GROUP BY r.emoji) g) AS reactions",
         a = alias,
         c = ts(&format!("{alias}.created_at")),
         e = ts(&format!("{alias}.edited_at")),
         d = ts(&format!("{alias}.deleted_at")),
+        p = ts(&format!("{alias}.pinned_at")),
     )
 }
 
-pub(crate) fn message_json(row: &PgRow) -> Value {
-    let state: String = row.get("state");
-    let content: Option<String> = if state == "deleted" || state == "removed" {
-        None
-    } else {
-        row.get("content")
-    };
-    json!({
-        "id": row.get::<Uuid, _>("id"),
-        "conversation_id": row.get::<Uuid, _>("conversation_id"),
-        "seq": row.get::<i64, _>("seq"),
-        "last_change_seq": row.get::<i64, _>("last_change_seq"),
-        "author_id": row.get::<Option<Uuid>, _>("author_id"),
-        "state": state,
-        "content": content,
-        "created_at": row.get::<String, _>("created_at"),
-        "edited_at": row.get::<Option<String>, _>("edited_at"),
-        "deleted_at": row.get::<Option<String>, _>("deleted_at"),
-    })
+/// Message sous sa forme brute : `reactions` porte encore les réacteurs. Sans `Serialize` : aucun
+/// chemin ne l'envoie tel quel, tous passent par `view` (pas de fuite des réacteurs).
+#[derive(Debug, Clone)]
+pub struct Message(Value);
+
+impl Message {
+    pub(crate) fn from_row(row: &PgRow) -> Self {
+        let state: String = row.get("state");
+        let content: Option<String> = if state == "deleted" || state == "removed" {
+            None
+        } else {
+            row.get("content")
+        };
+        let reactions: Value = row
+            .get::<Option<String>, _>("reactions")
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_else(|| json!([]));
+        Self(json!({
+            "id": row.get::<Uuid, _>("id"),
+            "conversation_id": row.get::<Uuid, _>("conversation_id"),
+            "seq": row.get::<i64, _>("seq"),
+            "last_change_seq": row.get::<i64, _>("last_change_seq"),
+            "author_id": row.get::<Option<Uuid>, _>("author_id"),
+            "state": state,
+            "content": content,
+            "created_at": row.get::<String, _>("created_at"),
+            "edited_at": row.get::<Option<String>, _>("edited_at"),
+            "deleted_at": row.get::<Option<String>, _>("deleted_at"),
+            "reactions": reactions,
+            "pinned_at": row.get::<Option<String>, _>("pinned_at"),
+        }))
+    }
+
+    /// JSON du contrat pour `viewer` : `reactions[] = { emoji, count, me }`.
+    pub fn view(&self, viewer: Uuid) -> Value {
+        let mut out = self.0.clone();
+        let viewer = viewer.to_string();
+        let reactions: Vec<Value> = self.0["reactions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|r| {
+                let me = r["users"]
+                    .as_array()
+                    .is_some_and(|users| users.iter().any(|u| u.as_str() == Some(&viewer)));
+                json!({ "emoji": r["emoji"], "count": r["count"], "me": me })
+            })
+            .collect();
+        out["reactions"] = Value::Array(reactions);
+        out
+    }
 }
 
 #[derive(Deserialize)]
@@ -350,7 +390,12 @@ async fn list_conversations(
     .map_err(internal)?;
     let last_by_conversation: std::collections::HashMap<Uuid, Value> = last_rows
         .iter()
-        .map(|m| (m.get::<Uuid, _>("conversation_id"), message_json(m)))
+        .map(|m| {
+            (
+                m.get::<Uuid, _>("conversation_id"),
+                Message::from_row(m).view(me),
+            )
+        })
         .collect();
     // Positions de lecture : la sienne, et celle de l'autre seulement avec une amitié acceptée.
     let marker_rows = sqlx::query(
