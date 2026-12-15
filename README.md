@@ -6,20 +6,6 @@ Projet ING3 du cours Architecture microservices et du cours Cloud Front. Dépôt
 
 **Sommaire**
 
-1. [Le projet](#1-le-projet)
-2. [Architecture](#2-architecture)
-3. [Prérequis](#3-prérequis)
-4. [Démarrage rapide](#4-démarrage-rapide)
-5. [Le fichier `.env`](#5-le-fichier-env)
-6. [Façons de lancer](#6-façons-de-lancer)
-7. [Compiler](#7-compiler)
-8. [Tester](#8-tester)
-9. [Surveiller, arrêter, remettre à zéro](#9-surveiller-arrêter-remettre-à-zéro)
-10. [Dépannage](#10-dépannage)
-11. [Arborescence](#11-arborescence)
-12. [État du projet](#12-état-du-projet)
-13. [Reprendre le projet](#13-reprendre-le-projet)
-
 ---
 
 ## 1. Le projet

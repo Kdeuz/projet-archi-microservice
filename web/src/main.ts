@@ -1,2 +1,6 @@
 import './styles/tokens.css';
-import './components/app-root.ts';
+import { applyTheme, loadChoice, watchSystemTheme } from './lib/theme.ts';
+
+applyTheme(loadChoice());
+watchSystemTheme();
+await import('./components/app-root.ts');

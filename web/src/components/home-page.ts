@@ -20,6 +20,8 @@ import './group-form.ts';
 import './server-form.ts';
 import './invite-form.ts';
 import './user-avatar.ts';
+import './brand-logo.ts';
+import { applyTheme, currentTheme } from '../lib/theme.ts';
 
 const NO_MARKERS: never[] = [];
 
@@ -30,21 +32,21 @@ export class HomePage extends LitElement {
     sharedStyles,
     css`
       .home { display: grid; grid-template-columns: 72px 240px 1fr; min-height: 100vh; }
-      .rail { background: #111214; padding: var(--s3); display: flex; flex-direction: column; gap: var(--s2); align-items: center; }
+      .rail { background: var(--rail); padding: var(--s3); display: flex; flex-direction: column; gap: var(--s2); align-items: center; }
       .rail button { width: 48px; height: 48px; border-radius: 16px; border: 0; padding: 0; background: var(--surface); color: var(--text); font: inherit; font-size: 20px; font-weight: 700; cursor: pointer; display: grid; place-items: center; overflow: hidden; flex: none; }
-      .rail button.home-btn { background: var(--accent); color: #fff; }
+      .rail button.home-btn { background: var(--accent); color: var(--on-accent); }
       .rail button[aria-current='true'] { box-shadow: 0 0 0 2px var(--accent); }
       .rail button img { width: 100%; height: 100%; object-fit: cover; display: block; }
       .chan { background: none; border: 0; color: var(--muted); text-align: left; cursor: pointer; font: inherit; padding: var(--s2); border-radius: var(--r-md); }
       .chan:hover, .chan[aria-current='true'] { background: var(--surface); }
       .chan.unread { color: var(--text); font-weight: 700; }
       .cat { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: var(--s3); }
-      .side { background: #202225; padding: var(--s4); display: flex; flex-direction: column; }
-      .side img { height: 28px; width: auto; align-self: flex-start; margin-bottom: var(--s4); }
-      .me { margin-top: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; background: #18191c; border-radius: var(--r-md); padding: var(--s2); }
-      .acts { flex-basis: 100%; display: flex; justify-content: space-between; }
+      .side { background: var(--side); padding: var(--s4); display: flex; flex-direction: column; }
+      .side brand-logo { align-self: flex-start; margin-bottom: var(--s4); }
+      .me { margin-top: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; background: var(--deep); border-radius: var(--r-md); padding: var(--s2); }
+      .acts { flex-basis: 100%; display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s1) var(--s3); }
       .av { position: relative; flex: none; width: 36px; height: 36px; line-height: 0; }
-      .sdot { position: absolute; right: -2px; bottom: -2px; width: 12px; height: 12px; border-radius: 9999px; border: 2px solid #18191c; box-sizing: border-box; }
+      .sdot { position: absolute; right: -2px; bottom: -2px; width: 12px; height: 12px; border-radius: 9999px; border: 2px solid var(--deep); box-sizing: border-box; }
       .who { flex: 1; min-width: 0; }
       .name, .eff { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .name { font-weight: 600; }
@@ -58,7 +60,18 @@ export class HomePage extends LitElement {
       .dm:hover { background: var(--surface); }
       .dm small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .out { font-size: 13px; }
-      @media (max-width: 700px) { .home { grid-template-columns: 1fr; } .rail, .side { display: none; } }
+      .nav { display: contents; }
+      .menu-btn, .close-btn, .veil { display: none; }
+      @media (max-width: 700px) {
+        .home { grid-template-columns: 1fr; }
+        .menu-btn { display: block; margin: var(--s2) var(--s3); padding: var(--s2) var(--s3); background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-md); font: inherit; cursor: pointer; }
+        .nav { display: none; }
+        .nav.open { display: flex; position: fixed; inset: 0 auto 0 0; z-index: 20; max-width: 100vw; }
+        .nav.open .rail { overflow-y: auto; }
+        .nav.open .side { width: 240px; overflow-y: auto; background: var(--side); }
+        .nav.open .veil { display: block; position: fixed; inset: 0; z-index: -1; background: var(--overlay); border: 0; padding: 0; cursor: default; }
+        .nav.open .close-btn { display: block; align-self: flex-end; margin-bottom: var(--s2); padding: var(--s1) var(--s3); background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-md); font: inherit; cursor: pointer; }
+      }
     `,
   ];
 
@@ -82,6 +95,9 @@ export class HomePage extends LitElement {
   @state() private error = '';
   @state() private self: { chosen: Presence; effective: Presence } | null = null;
   @state() private picking = false;
+  @state() private drawer = false;
+  private onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && this.drawer) this.drawer = false; };
+  private onTheme = () => this.requestUpdate();
 
   private stopLive?: () => void;
   private stopProbe?: () => void;
@@ -103,6 +119,8 @@ export class HomePage extends LitElement {
 
   connectedCallback() {
     super.connectedCallback();
+    window.addEventListener('keydown', this.onKey);
+    window.addEventListener('theme-change', this.onTheme);
     this.start();
     this.offFrames = onFrame((f) => {
       const sp = selfPresence(f);
@@ -142,6 +160,8 @@ export class HomePage extends LitElement {
 
   disconnectedCallback() {
     super.disconnectedCallback();
+    window.removeEventListener('keydown', this.onKey);
+    window.removeEventListener('theme-change', this.onTheme);
     this.stop();
     this.offFrames?.();
   }
@@ -345,8 +365,20 @@ export class HomePage extends LitElement {
     navigate('/settings');
   }
 
+  private navClick(e: Event) {
+    const t = e.target as HTMLElement;
+    if (t.closest('button, a') && !t.closest('select')) this.drawer = false;
+  }
+
+  private toggleTheme() {
+    applyTheme(currentTheme() === 'light' ? 'dark' : 'light');
+  }
+
   render() {
+    const light = currentTheme() === 'light';
     return html`<div class="home">
+      <div id="nav" class="nav ${this.drawer ? 'open' : ''}" @click=${this.navClick}>
+      <button class="veil" aria-label="Fermer le menu" tabindex="-1" @click=${() => (this.drawer = false)}></button>
       <nav class="rail" aria-label="Serveurs">
         <button class="home-btn" aria-label="Messages privés" aria-current=${this.selected ? nothing : 'true'} @click=${() => this.goHome()}>✉</button>
         ${this.servers.map((sv) => html`<button aria-label=${sv.name ?? ''} title=${sv.name ?? ''} aria-current=${this.selected?.space_id === sv.space_id ? 'true' : nothing}
@@ -354,13 +386,15 @@ export class HomePage extends LitElement {
         <button aria-label="Créer un serveur" @click=${() => { this.open = null; this.creating = this.inviting = false; this.creatingServer = true; }}>+</button>
       </nav>
       <aside class="side">
-        <img src="/brand/racconnect-sur-fond-sombre.png" alt="Racconnect" height="28" />
+        <button class="close-btn" @click=${() => (this.drawer = false)}>Fermer</button>
+        <brand-logo .height=${28}></brand-logo>
         ${this.selected ? this.renderServerSide() : this.renderHomeSide()}
         <div class="me">
           <div class="av" aria-hidden="true"><user-avatar .fileId=${this.avatarFileId} .size=${36}></user-avatar><span class="sdot" style="background:${presenceColor(this.self?.effective ?? null)}"></span></div>
           <div class="who"><div class="name">${this.username}</div><div class="eff" role="status">${this.self ? presenceLabel(this.self.effective) : ''}</div></div>
           <div class="acts">
             <a class="link out" href="/settings" @click=${this.settings}>Mon compte</a>
+            <button class="link out" aria-label=${light ? 'Passer au thème sombre' : 'Passer au thème clair'} @click=${this.toggleTheme}>${light ? 'Sombre' : 'Clair'}</button>
             <button class="link out" ?disabled=${this.leaving} @click=${this.out}>
               ${this.leaving ? '…' : 'Déconnexion'}
             </button>
@@ -373,7 +407,9 @@ export class HomePage extends LitElement {
         </label>
         ${this.error ? html`<div class="alert err" role="alert" style="margin:8px 0 0">${this.error}</div>` : ''}
       </aside>
+      </div>
       <section class="feed">
+        <button class="menu-btn" aria-expanded=${this.drawer ? 'true' : 'false'} aria-controls="nav" @click=${() => (this.drawer = true)}>Menu</button>
         ${this.creatingServer
           ? html`<server-form @open-server=${(e: CustomEvent<Space>) => void this.serverCreated(e.detail)}
               @close-dm=${() => { this.creatingServer = false; }}></server-form>`

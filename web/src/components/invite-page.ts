@@ -15,7 +15,7 @@ export class InvitePage extends LitElement {
     sharedStyles,
     css`
       .card { text-align: center; }
-      .pic { width: 72px; height: 72px; border-radius: 16px; margin: 0 auto var(--s3); background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 32px; font-weight: 700; overflow: hidden; }
+      .pic { width: 72px; height: 72px; border-radius: 16px; margin: 0 auto var(--s3); background: var(--accent); color: var(--on-accent); display: grid; place-items: center; font-size: 32px; font-weight: 700; overflow: hidden; }
       .pic img { width: 100%; height: 100%; object-fit: cover; }
       h1 { overflow-wrap: anywhere; }
     `,

@@ -7,7 +7,7 @@ import { DEFAULT_AVATAR, avatarUrl } from '../lib/api.ts';
 export class UserAvatar extends LitElement {
   static styles = css`
     :host { display: inline-block; flex: none; line-height: 0; }
-    img { border-radius: 9999px; object-fit: cover; background: var(--surface, #25272b); display: block; }
+    img { border-radius: 9999px; object-fit: cover; background: var(--surface); display: block; }
   `;
 
   @property({ attribute: false }) fileId: string | null = null;
