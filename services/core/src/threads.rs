@@ -102,7 +102,6 @@ async fn open_thread(
         _ => {}
     }
     let NameBody { name } = parse_body(&body)?;
-    let name = check_name(&name)?;
     let existing = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {} FROM conversations c WHERE c.root_message_id = $1",
         thread_columns()
@@ -115,6 +114,7 @@ async fn open_thread(
         tx.commit().await.map_err(internal)?;
         return Ok((StatusCode::OK, Json(thread_json(&row))).into_response());
     }
+    let name = check_name(&name)?;
     // `seq` du parent seul : le fil naît à `seq = 0`.
     let seq = bump_seq(&mut tx, access.conversation_id).await?;
     let thread_id = Uuid::now_v7();

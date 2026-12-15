@@ -48,7 +48,7 @@ Départ et exclusion
 - **Accès perdu :** QUAND un ancien membre appelle une route du serveur ou d'un salon, `core` doit répondre `404 not_found`.
 - **E04-REQ-52 — Liens gardés :** QUAND le créateur d'un lien quitte le serveur, `core` doit garder ce lien acceptable par un non-membre.
 - **Révocation après départ :** QUAND le créateur d'un lien a quitté le serveur, `core` doit laisser le seul propriétaire révoquer ce lien.
-- **E04-REQ-53 — Exclusion fermée :** SI un utilisateur soumet `DELETE /spaces/{id}/members/{user_id}` dans un serveur, ALORS `core` doit répondre `403 permission_denied`.
+- **E04-REQ-53 — Exclusion fermée :** SI un utilisateur soumet `DELETE /spaces/{id}/members/{user_id}` dans un serveur, ALORS `core` doit répondre `403 permission_denied`. Remplacée par E05 : l'exclusion d'un serveur est ouverte au droit `kick_members` et à la hiérarchie des rangs (contrat E05, `DELETE /spaces/{id}/members/{user_id}`).
 
 Propriétaire
 
@@ -78,13 +78,13 @@ Propriétaire
 | E04-REQ-50 | A, propriétaire, part | `409 owner_cannot_leave` ; A reste membre | `cargo test -p core` |
 | E04-REQ-52 | C crée un lien, part ; D accepte | `201` | `cargo test -p core` |
 | Révocation après départ | A révoque le lien de C parti | `204` | `cargo test -p core` |
-| E04-REQ-53 | A exclut C | `403 permission_denied` | `cargo test -p core` |
+| E04-REQ-53 | A exclut C | `403 permission_denied` jusqu'à E05 ; depuis E05, régi par `kick_members` | `cargo test -p core` (`tests/sanctions.rs`) |
 | E04-REQ-54, E04-REQ-55 | A transfère à B | `200` ; `owner_id` = B ; `space.updated` à chaque membre ; une ligne `owner.transferred` | `cargo test -p core` |
 | Transfert vers soi | A se nomme | `200` ; aucune ligne d'audit | `cargo test -p core` |
 | Transfert vers un non-membre | A nomme D, non membre | `404 not_found` | `cargo test -p core` |
 | E04-REQ-41 | B, non propriétaire, transfère | `403 permission_denied` | `cargo test -p core` |
 
-Verify: sur la pile `compose`, avec `curl` et `websocat` : `GET /spaces/{id}/members` rend `is_owner` et la présence ; un co-membre non ami reçoit `presence.updated` ; A transfère le rôle à B, chaque membre reçoit `space.updated` ; A part ensuite, B part et reçoit `409 owner_cannot_leave` ; B exclut C et reçoit `403 permission_denied`. `cargo test --workspace` est vert.
+Verify: sur la pile `compose`, avec `curl` et `websocat` : `GET /spaces/{id}/members` rend `is_owner` et la présence ; un co-membre non ami reçoit `presence.updated` ; A transfère le rôle à B, chaque membre reçoit `space.updated` ; A part ensuite, B part et reçoit `409 owner_cannot_leave` ; B, sans `kick_members` (E05), exclut C et reçoit `403 permission_denied`. `cargo test --workspace` est vert.
 
 ## References
 

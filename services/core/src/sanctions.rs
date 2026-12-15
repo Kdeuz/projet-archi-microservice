@@ -166,7 +166,7 @@ async fn unmute(
     }
     let lifted = sqlx::query(
         "UPDATE members SET muted_until = NULL \
-         WHERE space_id = $1 AND user_id = $2 AND muted_until IS NOT NULL",
+         WHERE space_id = $1 AND user_id = $2 AND muted_until > now()",
     )
     .bind(space_id)
     .bind(target)

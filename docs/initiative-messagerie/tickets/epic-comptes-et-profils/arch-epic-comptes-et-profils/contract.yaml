@@ -114,7 +114,7 @@ http:
         responses: { 204: "account deleted, clears cookies", 403: password_incorrect, 429: rate_limited } }
   media:                        # prefix /api/media
     - { method: POST, path: /files, auth: "upload ticket in query", body: "raw bytes; type read from magic bytes",
-        responses: { 201: { file_id: uuid }, 403: ticket_invalid, 413: file_too_large, 415: unsupported_type } }
+        responses: { 201: { file_id: uuid }, 403: ticket_invalid, 413: file_too_large, 415: unsupported_type, 422: "validation_failed: body unreadable" } }
     - { method: GET, path: "/avatars/{file_id}", auth: access_token,
         responses: { 200: "image bytes, Cache-Control: private, max-age=86400, immutable", 404: "not_found, also for any purpose other than avatar" } }
     - { method: GET, path: "/files/{file_id}", auth: "read ticket in query",
