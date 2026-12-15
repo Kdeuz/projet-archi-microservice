@@ -6,6 +6,7 @@ import {
 import { avatarSizeError, usernameError } from '../lib/validation.ts';
 import { sharedStyles } from '../styles/shared.ts';
 import { navigate } from '../lib/router.ts';
+import { applyTheme, currentChoice, parseChoice } from '../lib/theme.ts';
 import type { TextField } from './text-field.ts';
 import './auth-card.ts';
 import './text-field.ts';
@@ -181,6 +182,15 @@ export class SettingsPage extends LitElement {
     return html`<auth-card>
       <h1>Mon compte</h1>
       ${this.top ? html`<div class="alert err" role="alert" tabindex="-1">${this.top}</div>` : nothing}
+      <h2>Apparence</h2>
+      <label style="display:flex;align-items:center;justify-content:space-between;gap:var(--s3);margin-bottom:var(--s4)">Thème
+        <select style="background:var(--field);color:var(--text);border:1px solid var(--border);border-radius:var(--r-md);padding:var(--s2);font:inherit"
+          @change=${(e: Event) => applyTheme(parseChoice((e.target as HTMLSelectElement).value))}>
+          <option value="system" ?selected=${currentChoice() === 'system'}>Système</option>
+          <option value="light" ?selected=${currentChoice() === 'light'}>Clair</option>
+          <option value="dark" ?selected=${currentChoice() === 'dark'}>Sombre</option>
+        </select>
+      </label>
       <h2>Profil</h2>
       <div style="display:flex;align-items:center;gap:var(--s4);margin-bottom:var(--s3)">
         <user-avatar .fileId=${this.avatar} .size=${72}></user-avatar>
