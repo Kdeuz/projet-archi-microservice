@@ -44,7 +44,7 @@ export class HomePage extends LitElement {
       .side { background: var(--side); padding: var(--s4); display: flex; flex-direction: column; }
       .side brand-logo { align-self: flex-start; margin-bottom: var(--s4); }
       .me { margin-top: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; background: var(--deep); border-radius: var(--r-md); padding: var(--s2); }
-      .acts { flex-basis: 100%; display: flex; justify-content: space-between; }
+      .acts { flex-basis: 100%; display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s1) var(--s3); }
       .av { position: relative; flex: none; width: 36px; height: 36px; line-height: 0; }
       .sdot { position: absolute; right: -2px; bottom: -2px; width: 12px; height: 12px; border-radius: 9999px; border: 2px solid var(--deep); box-sizing: border-box; }
       .who { flex: 1; min-width: 0; }
