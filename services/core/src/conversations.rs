@@ -47,6 +47,10 @@ pub struct Access {
     pub conversation_id: Uuid,
     pub me: Uuid,
     pub scope: Scope,
+    /// Salon qui décide la lecture : le salon lui-même, ou le parent d'un fil de salon (AD-73).
+    pub channel_id: Option<Uuid>,
+    /// Parent d'un fil ; `None` pour une conversation qui n'est pas un fil.
+    pub parent_id: Option<Uuid>,
 }
 
 impl Access {
@@ -59,8 +63,10 @@ impl Access {
     /// Comme `load`, pour un identifiant déjà lu (signaux reçus de NATS).
     pub async fn of(pool: &PgPool, conversation_id: Uuid, me: Uuid) -> Result<Self, Problem> {
         let row = sqlx::query(
-            "SELECT c.space_id, c.kind, d.user_low, d.user_high FROM conversations c \
-             LEFT JOIN dm_pairs d ON d.conversation_id = c.id WHERE c.id = $1",
+            "SELECT c.kind, c.space_id, c.parent_id, p.kind AS parent_kind, d.user_low, d.user_high \
+             FROM conversations c LEFT JOIN conversations p ON p.id = c.parent_id \
+             LEFT JOIN dm_pairs d ON d.conversation_id = COALESCE(c.parent_id, c.id) \
+             WHERE c.id = $1",
         )
         .bind(conversation_id)
         .fetch_optional(pool)
@@ -68,14 +74,21 @@ impl Access {
         .map_err(internal)?
         .ok_or_else(not_found)?;
         let space_id: Option<Uuid> = row.get("space_id");
+        let parent_id: Option<Uuid> = row.get("parent_id");
+        let base: String = row
+            .get::<Option<String>, _>("parent_kind")
+            .unwrap_or_else(|| row.get("kind"));
+        let mut channel_id = None;
         let scope = if let Some(space_id) = space_id {
             if !is_member(pool, space_id, me).await? {
                 return Err(not_found());
             }
-            if row.get::<String, _>("kind") == "channel" {
-                if !reads_channel(pool, conversation_id, me).await? {
+            if base == "channel" {
+                let channel = parent_id.unwrap_or(conversation_id);
+                if !reads_channel(pool, channel, me).await? {
                     return Err(not_found());
                 }
+                channel_id = Some(channel);
                 Scope::Channel { space_id }
             } else {
                 Scope::Group { space_id }
@@ -96,6 +109,8 @@ impl Access {
             conversation_id,
             me,
             scope,
+            channel_id,
+            parent_id,
         })
     }
 
@@ -175,9 +190,10 @@ pub(crate) async fn recipients(
         Scope::Dm { other } => Ok(std::iter::once(access.me).chain(other).collect()),
         Scope::Group { space_id } => members_of(conn, space_id).await,
         Scope::Channel { space_id } => {
+            let channel_id = access.channel_id.ok_or_else(not_found)?;
             let private: bool =
                 sqlx::query_scalar("SELECT private FROM channels WHERE conversation_id = $1")
-                    .bind(access.conversation_id)
+                    .bind(channel_id)
                     .fetch_optional(&mut *conn)
                     .await
                     .map_err(internal)?
@@ -191,7 +207,7 @@ pub(crate) async fn recipients(
                 reads_channel_sql("ch", "m.user_id")
             )))
             .bind(space_id)
-            .bind(access.conversation_id)
+            .bind(channel_id)
             .fetch_all(conn)
             .await
             .map_err(internal)
@@ -205,6 +221,22 @@ async fn members_of(conn: &mut PgConnection, space_id: Uuid) -> Result<Vec<Uuid>
         .fetch_all(conn)
         .await
         .map_err(internal)
+}
+
+/// Salon d'une conversation : elle-même pour un salon, son parent pour un fil de salon ; `None`
+/// pour un MP, un groupe et leurs fils.
+pub(crate) async fn channel_of(
+    conn: &mut PgConnection,
+    conversation_id: Uuid,
+) -> Result<Option<Uuid>, Problem> {
+    sqlx::query_scalar(
+        "SELECT ch.conversation_id FROM conversations c \
+         JOIN channels ch ON ch.conversation_id = COALESCE(c.parent_id, c.id) WHERE c.id = $1",
+    )
+    .bind(conversation_id)
+    .fetch_optional(conn)
+    .await
+    .map_err(internal)
 }
 
 /// Amitié acceptée entre les deux utilisateurs.
@@ -241,6 +273,8 @@ pub(crate) fn message_columns(alias: &str) -> String {
                  'content', CASE WHEN q.state IN ('deleted', 'removed') THEN NULL \
                                  ELSE left(q.content, {n}) END)::text \
           FROM messages q WHERE q.id = {a}.reply_to_id) AS reply_to, \
+         (SELECT jsonb_build_object('conversation_id', t.id, 'name', t.thread_name)::text \
+          FROM conversations t WHERE t.root_message_id = {a}.id) AS thread, \
          {a}.mention_user_ids, {a}.mention_role_ids, {a}.mention_everyone",
         a = alias,
         n = REPLY_EXCERPT_CHARS,
@@ -272,6 +306,10 @@ impl Message {
             .get::<Option<String>, _>("reply_to")
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or(Value::Null);
+        let thread: Value = row
+            .get::<Option<String>, _>("thread")
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or(Value::Null);
         Self(json!({
             "id": row.get::<Uuid, _>("id"),
             "conversation_id": row.get::<Uuid, _>("conversation_id"),
@@ -286,6 +324,7 @@ impl Message {
             "reactions": reactions,
             "pinned_at": row.get::<Option<String>, _>("pinned_at"),
             "reply_to": reply_to,
+            "thread": thread,
             "mentions": {
                 "user_ids": row.get::<Vec<Uuid>, _>("mention_user_ids"),
                 "role_ids": row.get::<Vec<Uuid>, _>("mention_role_ids"),

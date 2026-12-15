@@ -147,9 +147,8 @@ pub(crate) async fn begin(
                     return Err(not_found());
                 }
                 // AD-60 : la lecture du salon se relit sous le verrou (retrait d'accès concurrent).
-                if !crate::conversations::reads_channel(&mut *tx, access.conversation_id, access.me)
-                    .await?
-                {
+                let channel_id = access.channel_id.ok_or_else(not_found)?;
+                if !crate::conversations::reads_channel(&mut *tx, channel_id, access.me).await? {
                     return Err(not_found());
                 }
             }
@@ -433,9 +432,14 @@ pub(crate) async fn erase_rich(tx: &mut PgConnection, message_id: Uuid) -> Resul
          mention_role_ids = '{}', mention_everyone = false WHERE id = $1",
     )
     .bind(message_id)
-    .execute(tx)
+    .execute(&mut *tx)
     .await
     .map_err(internal)?;
+    sqlx::query("UPDATE conversations SET thread_name = NULL WHERE root_message_id = $1")
+        .bind(message_id)
+        .execute(tx)
+        .await
+        .map_err(internal)?;
     Ok(())
 }
 

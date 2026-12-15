@@ -32,6 +32,7 @@ pub mod settings;
 pub mod signals;
 pub mod spaces;
 pub mod state;
+pub mod threads;
 
 use state::AppState;
 
@@ -61,6 +62,7 @@ pub fn router(state: AppState) -> Router {
         .merge(servers::routes())
         .merge(signals::routes())
         .merge(spaces::routes())
+        .merge(threads::routes())
         .fallback(|| async { Problem::new(ProblemCode::NotFound) })
         .with_state(state)
 }
