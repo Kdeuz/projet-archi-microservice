@@ -57,12 +57,12 @@ impl Rank {
         }
     }
 
-    /// `actor` règle un rôle de position `position` : sommet, ou position strictement inférieure
-    /// au rang.
+    /// `actor` règle un rôle de position `position` : sommet, ou rang du rôle (position + 1,
+    /// ADR-0007) strictement inférieur au rang de l'acteur.
     pub fn manages_role(self, position: i32) -> bool {
         match self {
             Rank::Top => true,
-            Rank::Level(rank) => position < rank,
+            Rank::Level(rank) => position + 1 < rank,
         }
     }
 
@@ -136,7 +136,8 @@ async fn query(
                     all.push("invite_members");
                 }
                 let level = match r.get::<Option<i32>, _>("role_rank") {
-                    Some(position) => position,
+                    // Rang d'un rôle = position + 1 (ADR-0007) ; les droits en propre seuls restent à 1.
+                    Some(position) => position + 1,
                     None if own.is_empty() => 0,
                     None => 1,
                 };

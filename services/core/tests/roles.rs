@@ -125,7 +125,7 @@ async fn permissions_are_the_union_of_default_role_and_own(pool: PgPool) {
         space["my_permissions"],
         json!(["invite_members", "mute_members", "view_audit_log"])
     );
-    assert_eq!(space["my_rank"], json!(1));
+    assert_eq!(space["my_rank"], json!(2));
     assert_eq!(
         space["server"]["default_permissions"],
         json!(["invite_members"])
@@ -365,7 +365,7 @@ async fn assignment_changes_the_member_and_delivers_its_rights(pool: PgPool) {
         space["my_permissions"],
         json!(["invite_members", "kick_members"])
     );
-    assert_eq!(space["my_rank"], json!(1));
+    assert_eq!(space["my_rank"], json!(2));
     // Les autres reçoivent le membre, mais pas de `space.updated` : leurs droits sont inchangés.
     assert_eq!(types(&frames.drain(k.c).await), ["member.updated"]);
     assert_eq!(types(&frames.drain(k.a).await), ["member.updated"]);
@@ -443,7 +443,8 @@ async fn order_rewrites_positions_and_refuses_a_stale_list(pool: PgPool) {
     assert_eq!(problem(&order(&core, k.t, k.space, &ids).await), missing());
 }
 
-/// A crée a (position 1), b (2, `manage_roles` et `kick_members`), c (3). B porte b : rang 2.
+/// Rôles a (position 1, rang 2), b (position 2, rang 3, `manage_roles` et `kick_members`), c
+/// (position 3, rang 4). B porte b : rang 3.
 /// T, ami de A, est ajouté et porte b aussi.
 async fn ladder(core: &Core, k: &Club) -> (Uuid, Uuid, Uuid) {
     let c = role(core, k.a, k.space, "c", json!(["kick_members"])).await;
@@ -482,8 +483,8 @@ async fn hierarchy_blocks_equal_or_higher_ranks_and_roles(pool: PgPool) {
     let core = Core::new(pool).await;
     let k = club(&core).await;
     let (a, b, c) = ladder(&core, &k).await;
-    assert_eq!(space_of(&core, k.b, k.space).await["my_rank"], json!(2));
-    // Un rôle de position 2 (égale au rang) ou 3 : refus.
+    assert_eq!(space_of(&core, k.b, k.space).await["my_rank"], json!(3));
+    // Un rôle de rang 3 (égal au rang de B) ou 4 : refus.
     assert_eq!(
         problem(&give(&core, k.b, k.space, k.c, &[b]).await),
         denied()
@@ -492,7 +493,7 @@ async fn hierarchy_blocks_equal_or_higher_ranks_and_roles(pool: PgPool) {
         problem(&give(&core, k.b, k.space, k.c, &[c]).await),
         denied()
     );
-    // Un membre de rang 2 : refus, pour les rôles comme pour les droits en propre.
+    // Un membre de rang 3 : refus, pour les rôles comme pour les droits en propre.
     assert_eq!(
         problem(&give(&core, k.b, k.space, k.t, &[a]).await),
         denied()
@@ -501,7 +502,7 @@ async fn hierarchy_blocks_equal_or_higher_ranks_and_roles(pool: PgPool) {
         problem(&own(&core, k.b, k.space, k.t, json!([])).await),
         denied()
     );
-    // Retirer un rôle de position 2 d'un membre de rang inférieur est refusé aussi.
+    // Retirer un rôle de rang 3 d'un membre de rang inférieur est refusé aussi.
     assert_eq!(
         give(&core, k.a, k.space, k.c, &[b]).await.status,
         StatusCode::OK
@@ -745,7 +746,7 @@ async fn deleting_a_role_strips_it_and_closes_the_gap(pool: PgPool) {
         give(&core, k.a, k.space, k.b, &[first, modo]).await.status,
         StatusCode::OK
     );
-    assert_eq!(space_of(&core, k.b, k.space).await["my_rank"], json!(3));
+    assert_eq!(space_of(&core, k.b, k.space).await["my_rank"], json!(4));
     let mut frames = core.frames(&[k.a, k.b]).await;
     let del = core
         .call(
@@ -761,7 +762,7 @@ async fn deleting_a_role_strips_it_and_closes_the_gap(pool: PgPool) {
         [("last".to_owned(), 1), ("first".to_owned(), 2)]
     );
     let list = core.get("/spaces", k.b).await;
-    assert_eq!(list.body["spaces"][0]["my_rank"], json!(2));
+    assert_eq!(list.body["spaces"][0]["my_rank"], json!(3));
     let got = frames.drain(k.b).await;
     assert_eq!(types(&got), ["server.roles.updated", "space.updated"]);
     assert_eq!(
@@ -789,6 +790,153 @@ async fn deleting_a_role_strips_it_and_closes_the_gap(pool: PgPool) {
         .await;
     assert_eq!(problem(&again), missing());
     let _ = last;
+}
+
+async fn kick(core: &Core, space: Uuid, actor: Uuid, target: Uuid) -> Reply {
+    core.call(
+        "DELETE",
+        &format!("/spaces/{space}/members/{target}"),
+        actor,
+        None,
+    )
+    .await
+}
+
+async fn patch_role(core: &Core, actor: Uuid, space: Uuid, role: Uuid) -> Reply {
+    core.call(
+        "PATCH",
+        &format!("/servers/{space}/roles/{role}"),
+        actor,
+        Some(json!({ "name": "z" })),
+    )
+    .await
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_role_holder_ranks_two_and_own_permissions_rank_one(pool: PgPool) {
+    let core = Core::new(pool).await;
+    let k = club(&core).await;
+    let r = role(&core, k.a, k.space, "only", json!(["kick_members"])).await;
+    assert_eq!(
+        give(&core, k.a, k.space, k.b, &[r]).await.status,
+        StatusCode::OK
+    );
+    let o = own(&core, k.a, k.space, k.c, json!(["kick_members"])).await;
+    assert_eq!(o.status, StatusCode::OK, "{:?}", o.body);
+    assert_eq!(space_of(&core, k.b, k.space).await["my_rank"], json!(2));
+    assert_eq!(space_of(&core, k.c, k.space).await["my_rank"], json!(1));
+    assert_eq!(space_of(&core, k.a, k.space).await["my_rank"], Value::Null);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn creating_a_role_changes_no_comparison_between_members(pool: PgPool) {
+    let core = Core::new(pool).await;
+    let k = club(&core).await;
+    let r = role(&core, k.a, k.space, "low", json!(["kick_members"])).await;
+    assert_eq!(
+        give(&core, k.a, k.space, k.b, &[r]).await.status,
+        StatusCode::OK
+    );
+    let o = own(&core, k.a, k.space, k.c, json!(["kick_members"])).await;
+    assert_eq!(o.status, StatusCode::OK, "{:?}", o.body);
+    // Avant : C n'exclut pas B, B exclut C.
+    assert_eq!(problem(&kick(&core, k.space, k.c, k.b).await), denied());
+    assert_eq!(
+        kick(&core, k.space, k.b, k.c).await.status,
+        StatusCode::NO_CONTENT
+    );
+    // A rajoute C et lui rend `kick_members`, puis crée un rôle.
+    core.make_friends(k.a, k.c, "carol").await;
+    let r = core
+        .call(
+            "POST",
+            &format!("/spaces/{}/members", k.space),
+            k.a,
+            Some(json!({ "user_id": k.c })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    let o = own(&core, k.a, k.space, k.c, json!(["kick_members"])).await;
+    assert_eq!(o.status, StatusCode::OK, "{:?}", o.body);
+    role(&core, k.a, k.space, "newer", json!([])).await;
+    // Après : mêmes résultats.
+    assert_eq!(problem(&kick(&core, k.space, k.c, k.b).await), denied());
+    assert_eq!(
+        kick(&core, k.space, k.b, k.c).await.status,
+        StatusCode::NO_CONTENT
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn deleting_a_lower_role_changes_no_comparison_between_members(pool: PgPool) {
+    let core = Core::new(pool).await;
+    let k = club(&core).await;
+    let held = role(&core, k.a, k.space, "held", json!(["kick_members"])).await;
+    let under = role(&core, k.a, k.space, "under", json!([])).await;
+    assert_eq!(
+        give(&core, k.a, k.space, k.b, &[held]).await.status,
+        StatusCode::OK
+    );
+    let o = own(&core, k.a, k.space, k.c, json!(["kick_members"])).await;
+    assert_eq!(o.status, StatusCode::OK, "{:?}", o.body);
+    let del = core
+        .call(
+            "DELETE",
+            &format!("/servers/{}/roles/{under}", k.space),
+            k.a,
+            None,
+        )
+        .await;
+    assert_eq!(del.status, StatusCode::NO_CONTENT);
+    assert_eq!(positions(&core, k.space).await, [("held".to_owned(), 1)]);
+    assert_eq!(space_of(&core, k.b, k.space).await["my_rank"], json!(2));
+    assert_eq!(problem(&kick(&core, k.space, k.c, k.b).await), denied());
+    assert_eq!(
+        kick(&core, k.space, k.b, k.c).await.status,
+        StatusCode::NO_CONTENT
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_role_is_managed_only_below_the_actor_rank(pool: PgPool) {
+    let core = Core::new(pool).await;
+    let k = club(&core).await;
+    let mine = role(&core, k.a, k.space, "mine", json!(["manage_roles"])).await;
+    let below = role(&core, k.a, k.space, "below", json!([])).await;
+    assert_eq!(
+        give(&core, k.a, k.space, k.b, &[mine]).await.status,
+        StatusCode::OK
+    );
+    // B de rang 3 : rôle de rang 2 réglé, rôle de rang 3 refusé.
+    assert_eq!(space_of(&core, k.b, k.space).await["my_rank"], json!(3));
+    assert_eq!(
+        patch_role(&core, k.b, k.space, below).await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        problem(&patch_role(&core, k.b, k.space, mine).await),
+        denied()
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn a_creation_delivers_the_shifted_rank_to_each_shifted_holder(pool: PgPool) {
+    let core = Core::new(pool).await;
+    let k = club(&core).await;
+    let r = role(&core, k.a, k.space, "only", json!([])).await;
+    for u in [k.b, k.c] {
+        assert_eq!(
+            give(&core, k.a, k.space, u, &[r]).await.status,
+            StatusCode::OK
+        );
+    }
+    let mut frames = core.frames(&[k.b, k.c]).await;
+    role(&core, k.a, k.space, "newer", json!([])).await;
+    for u in [k.b, k.c] {
+        let got = frames.drain(u).await;
+        assert_eq!(types(&got), ["server.roles.updated", "space.updated"]);
+        assert_eq!(got[1]["data"]["space"]["my_rank"], json!(3));
+    }
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
