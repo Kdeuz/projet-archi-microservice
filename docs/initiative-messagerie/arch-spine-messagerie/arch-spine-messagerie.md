@@ -2,7 +2,7 @@
 title: "Messagerie — Arch-spine de l'initiative"
 template: arch-spine
 label: "Architecture Spine"
-version: 1.1.0
+version: 1.2.0
 category: delivery
 status: final
 created: "2026-12-08"
@@ -23,7 +23,7 @@ sources:
 
 ## Table of Contents
 
-- [Context and inherited invariants](#context-and-inherited-invariants) : entrées, cadre du cours, bornes `OKR-N`, invariants `INV-N`, questions héritées.
+- [Context and inherited invariants](#context-and-inherited-invariants) : entrées, cadre fixé par l'équipe, bornes `OKR-N`, invariants `INV-N`, questions héritées.
 - [Coupling radar](#coupling-radar) : signaux transverses tirés des notes « Saved for this epic ».
 - [Design paradigm and boundaries](#design-paradigm-and-boundaries) : services, propriété des noms partagés, chemin d'envoi, sondes des OKR.
 - [AI and probabilistic boundaries](#ai-and-probabilistic-boundaries) : classifieur, repli, critère d'entrée en service.
@@ -42,10 +42,10 @@ Entrées : [initiative](../initiative-messagerie.md), [PRD](../prd-messagerie/pr
 
 Pile imposée par [AGENTS.md](../../../AGENTS.md) : backend Rust, frontend Lit, PostgreSQL, monorepo. AGENTS.md prévoit un hébergement cloud, tranché par ADR. Le porteur du produit reporte ce choix (OQ-6) : son serveur Linux reste une cible possible.
 
-Cadre du cours, donné par le porteur du produit le 2026-12-08 :
+Cadre fixé par l'équipe le 2026-12-08. Le sujet du cours n'impose aucun de ces points : ce sont des choix.
 
-- Un Dockerfile par service et `docker compose`. Ni Kubernetes, ni CI/CD.
-- Services attendus : frontend, backend, PostgreSQL, classifieur, plus deux ou trois autres au besoin.
+- Un Dockerfile par service et `docker compose`. Ni Kubernetes, ni CI/CD : les tests tournent en local avant chaque pull request.
+- Services visés : frontend, backend, PostgreSQL, classifieur en service séparé, plus deux ou trois autres au besoin.
 - Budget d'hébergement : 0 €.
 - Le code se développe et se teste sur le PC local, conteneurs de test compris.
 
@@ -164,7 +164,7 @@ Seul composant probabiliste : le `classifier`. Aucun LLM, aucun RAG, aucun outil
 - **Modèle en configuration.** Le nom et la version du modèle viennent de la configuration du `classifier`. Le fichier du modèle vit dans un volume, hors de l'image et hors du dépôt. Les seuils de décision vivent dans la configuration de `core`.
 - **Critère d'entrée en service.** Une version du modèle entre en service si, sur le jeu de test maison (OQ-3), son rappel atteint OKR-3 Passable (≥ 0,70) et sa précision atteint 0,60. La précision sert d'indicateur avancé de OKR-4. Le p95 du temps de score, mesuré au banc d'essai sur le PC local, reste sous le budget de verdict. Le porteur du produit a validé ces seuils le 2026-12-08 et les revoit après les premiers résultats.
 - **Données personnelles.** Le `classifier` ne journalise jamais le texte d'un message. `core` journalise l'identifiant du message, jamais son texte.
-- **Exécution.** Le `classifier` est un service séparé : le cadre du cours l'impose ([ADR-0001](../../adr/ADR-0001-decoupage-en-services.md)). Le moteur d'inférence (`ort`, `tract`, `candle`, `fasttext`) et le modèle se choisissent par ADR après le banc d'essai de E09.
+- **Exécution.** Le `classifier` est un service séparé, par choix de l'équipe : il isole l'inférence, avec sa propre limite de CPU ([ADR-0001](../../adr/ADR-0001-decoupage-en-services.md)). Le moteur d'inférence (`ort`, `tract`, `candle`, `fasttext`) et le modèle se choisissent par ADR après le banc d'essai de E09.
 
 ## Invariants and decisions
 
@@ -173,14 +173,14 @@ Seul composant probabiliste : le `classifier`. Aucun LLM, aucun RAG, aucun outil
 - **Binds:** all
 - **Prevents:** deux services qui écrivent le même nom partagé ; une règle métier codée dans deux services.
 - **Rule:** chaque nom partagé a un seul service propriétaire, fixé dans [Design paradigm and boundaries](#design-paradigm-and-boundaries). Seul ce service écrit ce nom. Un autre service obtient la donnée par événement ou par l'API du propriétaire.
-- **Why:** le cadre du cours demande des services, et `core` garde le calcul des droits en un seul lieu. Voir [ADR-0001](../../adr/ADR-0001-decoupage-en-services.md).
+- **Why:** le cadre fixé par l'équipe demande des services, et `core` garde le calcul des droits en un seul lieu. Voir [ADR-0001](../../adr/ADR-0001-decoupage-en-services.md).
 
 ### AD-2 — Une base par service à état
 
 - **Binds:** all
 - **Prevents:** une jointure entre services ; une migration d'un service qui casse un autre service.
 - **Rule:** l'instance `postgres` porte une base et un rôle par service à état. Le rôle d'un service n'a aucun droit sur la base d'un autre service. Chaque service applique ses propres migrations au démarrage.
-- **Why:** une seule instance tient dans le cadre du cours et sur le PC local. Voir [ADR-0001](../../adr/ADR-0001-decoupage-en-services.md).
+- **Why:** une seule instance tient dans le budget de 0 € et sur le PC local. Voir [ADR-0001](../../adr/ADR-0001-decoupage-en-services.md).
 
 ### AD-3 — `core` seul décide un droit et calcule les destinataires
 

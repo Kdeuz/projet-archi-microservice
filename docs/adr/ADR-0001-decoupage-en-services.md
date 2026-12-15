@@ -1,11 +1,11 @@
 ---
 title: "ADR-0001 — Découpage en services"
 template: decision-record
-version: 1.4.0
+version: 1.5.0
 category: decisions
 status: final
 created: "2026-12-08"
-updated: "2026-12-08"
+updated: "2026-12-15"
 ---
 
 # ADR-0001 — Découpage en services
@@ -16,15 +16,15 @@ Accepted. Le porteur du produit a choisi l'option « B ajusté » le 2026-12-08.
 
 ## Context
 
-- Le cours de microservices impose un Dockerfile par service et `docker compose`, sans Kubernetes ni CI/CD.
-- Le cours attend un frontend, un backend, PostgreSQL et un classifieur, plus deux ou trois autres services au besoin.
+- Cadre fixé par l'équipe, pas par le sujet du cours : un Dockerfile par service et `docker compose`, sans Kubernetes ni CI/CD. Les tests tournent en local avant chaque pull request.
+- L'équipe vise un frontend, un backend, PostgreSQL et un classifieur en service séparé, plus deux ou trois autres services au besoin. Le classifieur porte la modération automatique, le trait qui distingue le produit ([PRD](../initiative-messagerie/prd-messagerie/prd-messagerie.md#problem-and-users)).
 - Les droits (Membre, Rôle, Droit) décident chaque lecture et chaque écriture de message : autorisation côté backend (INV-1), lecture réservée (INV-2), bannissement (INV-6).
 - La charge visée reste modeste : OKR-2 Bon vaut 500 connectés simultanés.
 - Le code se développe sur un PC local : 12 threads, 15 Gio de RAM, environ 12 Go de disque libre.
 
 ## Decision drivers
 
-1. Respect du cadre du cours.
+1. Respect du cadre fixé par l'équipe.
 2. Calcul des droits en un seul service.
 3. Coût d'exploitation sur le PC local et sur le serveur du porteur du produit.
 4. Charge réelle : OKR-1 et OKR-2 aux niveaux Passable et Bon.
@@ -33,9 +33,9 @@ Accepted. Le porteur du produit a choisi l'option « B ajusté » le 2026-12-08.
 
 | Option | Pour | Contre |
 |---|---|---|
-| A. Monolithe modulaire, plus `classifier` et `media` | Le plus simple. Droits en un lieu. Tient largement OKR-2 Bon. | Trop peu de services pour le cadre du cours. |
-| B. Six services : `identity`, `spaces`, `messaging`, `gateway`, `moderation`, `media` | Découpage net par nom partagé. | Dépasse le cadre du cours. `messaging` doit garder une copie des droits de `spaces`, alimentée par événements : un bannissement arrive en retard sur les messages. |
-| B ajusté. Cinq services : `identity`, `core`, `gateway`, `media`, `classifier` | Tient le cadre du cours : backend (`core`), classifieur, trois autres. Droits en un seul service. | `core` porte la plupart des epics et doit garder des modules internes nets. |
+| A. Monolithe modulaire, plus `classifier` et `media` | Le plus simple. Droits en un lieu. Tient largement OKR-2 Bon. | Trop peu de services pour le cadre fixé. |
+| B. Six services : `identity`, `spaces`, `messaging`, `gateway`, `moderation`, `media` | Découpage net par nom partagé. | Dépasse le cadre fixé. `messaging` doit garder une copie des droits de `spaces`, alimentée par événements : un bannissement arrive en retard sur les messages. |
+| B ajusté. Cinq services : `identity`, `core`, `gateway`, `media`, `classifier` | Tient le cadre fixé : backend (`core`), classifieur, trois autres. Droits en un seul service. | `core` porte la plupart des epics et doit garder des modules internes nets. |
 | C. Un binaire, plusieurs rôles au déploiement | Découpe sans réécrire. | Les services partagent le code : le cours risque de le lire comme un monolithe. |
 | D. Un service par epic | Aucun. | Dix services pour 500 connectés. Les droits se dispersent dans plusieurs services. |
 
