@@ -331,7 +331,7 @@ Chaque service Rust expose `/health`, utilisé par le test de santé de Docker.
 | Aucun e-mail d'activation | Mailpit sans `compose.dev.yaml` | Relancer avec `-f compose.dev.yaml`, ouvrir <http://127.0.0.1:8025> |
 | `identity`, `core` ou `media` redémarre en boucle, journal `database "core" does not exist` | Volume `postgres-data` créé avant l'ajout de cette base : `postgres/init/` ne tourne que sur un volume vide | `docker compose exec postgres createdb -U messagerie core` (ou `media`), ou `down -v` |
 | `port is already allocated` sur 8080 ou 5432 | Port pris par un autre programme | Changer `WEB_PORT` dans `.env`, ou arrêter l'autre programme |
-| `Found orphan containers` | Conteneur d'une autre branche (ex. `classifier`) | Ajouter `--remove-orphans` à `up` |
+| `Found orphan containers` | Conteneur d'un service absent des fichiers compose actuels | Ajouter `--remove-orphans` à `up` |
 | Tests : `connection refused` sur 5433 ou 4223 | Bases de test arrêtées | `docker compose -f compose.test.yaml up -d --wait` |
 | `npm ci` avertit `EBADENGINE` | Node trop ancien | Installer Node 24 |
 | Disque plein | `target/` et images Docker | `cargo clean`, puis `docker image prune` |
@@ -376,7 +376,7 @@ Le flux de travail (brief, PRD, architecture, découpage, construction) est déc
 | E06 [Messages enrichis](docs/initiative-messagerie/tickets/epic-messages-enrichis/epic-messages-enrichis.md) | ✅ | 🟡 6.1 à 6.3 faites, 6.4 à 6.7 à faire | ❌ stories 6.8 à 6.10 |
 | E07 [Pièces jointes](docs/initiative-messagerie/tickets/epic-pieces-jointes/epic-pieces-jointes.md) | 🟡 epic seul | ❌ | ❌ |
 | E08 [Notifications et recherche](docs/initiative-messagerie/tickets/epic-notifications-et-recherche/epic-notifications-et-recherche.md) | 🟡 epic seul | ❌ | ❌ |
-| E09 [Modération automatique](docs/initiative-messagerie/tickets/epic-moderation-automatique/epic-moderation-automatique.md) | 🟡 sur une branche | 🟡 sur une branche | ❌ |
+| E09 [Modération automatique](docs/initiative-messagerie/tickets/epic-moderation-automatique/epic-moderation-automatique.md) | 🟡 epic seul | ❌ | ❌ |
 | E10 [Webhooks entrants](docs/initiative-messagerie/tickets/epic-webhooks-entrants/epic-webhooks-entrants.md) | 🟡 epic seul | ❌ | ❌ |
 
 ✅ fait · 🟡 partiel · ❌ à faire. « Epic seul » : l'epic décrit le besoin et les exigences, mais l'`arch-epic` et les stories restent à écrire.
@@ -390,25 +390,15 @@ Le détail de chaque story est dans le dossier `tickets/` de son epic : la story
 - Les droits, sanctions, réactions, épingles, mentions et fils existent côté backend, sans écran.
 - Test de charge : les rapports sont dans [`docs/charge/`](docs/charge/). Le plus récent ([2026-12-14](docs/charge/2026-12-14-9ef379d.md)) tient l'objectif « Passable » partout, mais pas l'objectif « Bon » au palier de 500 connectés.
 
-### Travail en cours, sur des branches de `origin` non fusionnées
-
-| Branche | Contenu |
-|---|---|
-| `docs/arch-epic-moderation-automatique` | Conception technique de E09 et découpage en stories |
-| `feat/classifier-4cdf0f` | Service `classifier` : score de modération d'un message |
-| `feat/jeux-maison-9d0e8b` | Outillage des jeux de test maison du classifieur |
-| `docs/rfc-passage-a-l-echelle` | RFC-0001 : passage à l'échelle, disponibilité, observabilité |
-
 ### Ce qui reste à faire, par priorité
 
-1. **Fusionner le travail en cours** : relire et fusionner les quatre branches ci-dessus.
-2. **Écrans manquants pour les fonctions déjà codées** : stories 4.8, 5.7, 5.8, puis 6.8 à 6.10. Le backend et son contrat (`contract.yaml` de chaque `arch-epic`) sont prêts.
-3. **Exigences du cours Cloud Front encore ouvertes** : le client n'a qu'un thème sombre, sans bascule vers un thème clair ([`tokens.css`](web/src/styles/tokens.css)). Aucun outil de test des composants n'est choisi : il faut une veille, puis un ADR.
-4. **Fin de E06** : sondages (6.4), crate `egress-guard` (6.5), aperçus des liens (6.6), compte supprimé, export et test de charge (6.7). Les stories et leurs exigences sont écrites.
-5. **Tenue à 500 connectés** : le test de charge a déclenché la décision reportée « livraison par conversation plutôt que par destinataire » (arch-spine, [Explicitly deferred decisions](docs/initiative-messagerie/arch-spine-messagerie/arch-spine-messagerie.md#explicitly-deferred-decisions)). Elle attend son ADR. La RFC-0001 (branche ci-dessus) traite le passage à l'échelle.
-6. **E07 à E10** : écrire l'`arch-epic`, découper en stories, puis construire. L'epic de chacun fixe déjà le besoin et les exigences.
-7. **Dette connue** : la liste sourcée est dans [`docs/deferred-work.md`](docs/deferred-work.md) et [`docs/initiative-messagerie/deferred-work.md`](docs/initiative-messagerie/deferred-work.md).
-8. **Décisions reportées** : liste et déclencheurs dans l'arch-spine, section [Explicitly deferred decisions](docs/initiative-messagerie/arch-spine-messagerie/arch-spine-messagerie.md#explicitly-deferred-decisions).
+1. **Écrans manquants pour les fonctions déjà codées** : stories 4.8, 5.7, 5.8, puis 6.8 à 6.10. Le backend et son contrat (`contract.yaml` de chaque `arch-epic`) sont prêts.
+2. **Exigences du cours Cloud Front encore ouvertes** : le client n'a qu'un thème sombre, sans bascule vers un thème clair ([`tokens.css`](web/src/styles/tokens.css)). Aucun outil de test des composants n'est choisi : il faut une veille, puis un ADR.
+3. **Fin de E06** : sondages (6.4), crate `egress-guard` (6.5), aperçus des liens (6.6), compte supprimé, export et test de charge (6.7). Les stories et leurs exigences sont écrites.
+4. **Tenue à 500 connectés** : le test de charge a déclenché la décision reportée « livraison par conversation plutôt que par destinataire » (arch-spine, [Explicitly deferred decisions](docs/initiative-messagerie/arch-spine-messagerie/arch-spine-messagerie.md#explicitly-deferred-decisions)). Elle attend son ADR.
+5. **E07 à E10** : écrire l'`arch-epic`, découper en stories, puis construire. L'epic de chacun fixe déjà le besoin et les exigences.
+6. **Dette connue** : la liste sourcée est dans [`docs/deferred-work.md`](docs/deferred-work.md) et [`docs/initiative-messagerie/deferred-work.md`](docs/initiative-messagerie/deferred-work.md).
+7. **Décisions reportées** : liste et déclencheurs dans l'arch-spine, section [Explicitly deferred decisions](docs/initiative-messagerie/arch-spine-messagerie/arch-spine-messagerie.md#explicitly-deferred-decisions).
 
 ---
 
