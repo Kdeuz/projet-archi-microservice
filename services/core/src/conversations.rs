@@ -73,6 +73,9 @@ impl Access {
                 return Err(not_found());
             }
             if row.get::<String, _>("kind") == "channel" {
+                if !reads_channel(pool, conversation_id, me).await? {
+                    return Err(not_found());
+                }
                 Scope::Channel { space_id }
             } else {
                 Scope::Group { space_id }
@@ -117,6 +120,43 @@ impl Access {
     }
 }
 
+/// Fragment SQL unique de la règle « lit le salon » (AD-60) : salon public, propriétaire du
+/// serveur, ou porteur d'un rôle de `channel_roles`. `channel` : alias de `channels` ; `user` :
+/// expression SQL du lecteur (paramètre ou colonne).
+pub(crate) fn reads_channel_sql(channel: &str, user: &str) -> String {
+    format!(
+        "(NOT {ch}.private \
+         OR EXISTS (SELECT 1 FROM conversations rc JOIN servers rs ON rs.space_id = rc.space_id \
+                    WHERE rc.id = {ch}.conversation_id AND rs.owner_id = {u}) \
+         OR EXISTS (SELECT 1 FROM channel_roles cr \
+                    JOIN conversations rc2 ON rc2.id = cr.conversation_id \
+                    JOIN member_roles mr ON mr.role_id = cr.role_id AND mr.space_id = rc2.space_id \
+                    WHERE cr.conversation_id = {ch}.conversation_id AND mr.user_id = {u}))",
+        ch = channel,
+        u = user,
+    )
+}
+
+/// `user` lit-il le salon ? Sur `conn` : sous le verrou de l'appelant, la lecture est stable.
+pub(crate) async fn reads_channel<'e, E>(
+    conn: E,
+    conversation_id: Uuid,
+    user: Uuid,
+) -> Result<bool, Problem>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT EXISTS (SELECT 1 FROM channels ch WHERE ch.conversation_id = $1 AND {})",
+        reads_channel_sql("ch", "$2")
+    )))
+    .bind(conversation_id)
+    .bind(user)
+    .fetch_one(conn)
+    .await
+    .map_err(internal)
+}
+
 async fn is_member(pool: &PgPool, space_id: Uuid, user: Uuid) -> Result<bool, Problem> {
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM members WHERE space_id = $1 AND user_id = $2)")
         .bind(space_id)
@@ -133,14 +173,38 @@ pub(crate) async fn recipients(
 ) -> Result<Vec<Uuid>, Problem> {
     match access.scope {
         Scope::Dm { other } => Ok(std::iter::once(access.me).chain(other).collect()),
-        Scope::Group { space_id } | Scope::Channel { space_id } => {
-            sqlx::query_scalar("SELECT user_id FROM members WHERE space_id = $1 ORDER BY user_id")
-                .bind(space_id)
-                .fetch_all(conn)
-                .await
-                .map_err(internal)
+        Scope::Group { space_id } => members_of(conn, space_id).await,
+        Scope::Channel { space_id } => {
+            let private: bool =
+                sqlx::query_scalar("SELECT private FROM channels WHERE conversation_id = $1")
+                    .bind(access.conversation_id)
+                    .fetch_optional(&mut *conn)
+                    .await
+                    .map_err(internal)?
+                    .ok_or_else(not_found)?;
+            if !private {
+                return members_of(conn, space_id).await;
+            }
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT m.user_id FROM members m JOIN channels ch ON ch.conversation_id = $2 \
+                 WHERE m.space_id = $1 AND {} ORDER BY m.user_id",
+                reads_channel_sql("ch", "m.user_id")
+            )))
+            .bind(space_id)
+            .bind(access.conversation_id)
+            .fetch_all(conn)
+            .await
+            .map_err(internal)
         }
     }
+}
+
+async fn members_of(conn: &mut PgConnection, space_id: Uuid) -> Result<Vec<Uuid>, Problem> {
+    sqlx::query_scalar("SELECT user_id FROM members WHERE space_id = $1 ORDER BY user_id")
+        .bind(space_id)
+        .fetch_all(conn)
+        .await
+        .map_err(internal)
 }
 
 /// Amitié acceptée entre les deux utilisateurs.
