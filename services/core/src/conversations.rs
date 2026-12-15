@@ -220,6 +220,9 @@ pub(crate) async fn friends(tx: &mut PgConnection, pair: Pair) -> Result<bool, P
     .map_err(internal)
 }
 
+/// Valeurs scalaires Unicode de `reply_to.content` (contrat : `reply_excerpt_chars`).
+const REPLY_EXCERPT_CHARS: usize = 200;
+
 /// Colonnes d'un message, à lire avec `Message::from_row`. Le contenu d'un message supprimé ou
 /// retiré est forcé à `NULL` même si la contrainte de la table l'interdit déjà (INV-7).
 /// `reactions` : `[{ emoji, count, users }]` en texte JSON, trié par la première réaction de
@@ -233,8 +236,14 @@ pub(crate) fn message_columns(alias: &str) -> String {
                                     ORDER BY g.first_at, g.emoji), '[]'::jsonb)::text \
           FROM (SELECT r.emoji, count(*) AS n, min(r.created_at) AS first_at, \
                        jsonb_agg(r.user_id) AS users \
-                FROM message_reactions r WHERE r.message_id = {a}.id GROUP BY r.emoji) g) AS reactions",
+                FROM message_reactions r WHERE r.message_id = {a}.id GROUP BY r.emoji) g) AS reactions, \
+         (SELECT jsonb_build_object('id', q.id, 'author_id', q.author_id, 'state', q.state, \
+                 'content', CASE WHEN q.state IN ('deleted', 'removed') THEN NULL \
+                                 ELSE left(q.content, {n}) END)::text \
+          FROM messages q WHERE q.id = {a}.reply_to_id) AS reply_to, \
+         {a}.mention_user_ids, {a}.mention_role_ids, {a}.mention_everyone",
         a = alias,
+        n = REPLY_EXCERPT_CHARS,
         c = ts(&format!("{alias}.created_at")),
         e = ts(&format!("{alias}.edited_at")),
         d = ts(&format!("{alias}.deleted_at")),
@@ -259,6 +268,10 @@ impl Message {
             .get::<Option<String>, _>("reactions")
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_else(|| json!([]));
+        let reply_to: Value = row
+            .get::<Option<String>, _>("reply_to")
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or(Value::Null);
         Self(json!({
             "id": row.get::<Uuid, _>("id"),
             "conversation_id": row.get::<Uuid, _>("conversation_id"),
@@ -272,6 +285,12 @@ impl Message {
             "deleted_at": row.get::<Option<String>, _>("deleted_at"),
             "reactions": reactions,
             "pinned_at": row.get::<Option<String>, _>("pinned_at"),
+            "reply_to": reply_to,
+            "mentions": {
+                "user_ids": row.get::<Vec<Uuid>, _>("mention_user_ids"),
+                "role_ids": row.get::<Vec<Uuid>, _>("mention_role_ids"),
+                "everyone": row.get::<bool, _>("mention_everyone"),
+            },
         }))
     }
 

@@ -112,7 +112,7 @@ async fn creation_stores_everything_and_notifies_every_member(pool: PgPool) {
                 .as_array()
                 .unwrap()
                 .len(),
-            if admin { 8 } else { 0 }
+            if admin { 9 } else { 0 }
         );
         assert_eq!(
             f["data"]["space"]["my_rank"],

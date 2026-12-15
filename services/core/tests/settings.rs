@@ -66,7 +66,7 @@ async fn name_is_trimmed_cleared_and_delivered_to_every_member(pool: PgPool) {
                 .as_array()
                 .unwrap()
                 .len(),
-            if admin { 8 } else { 0 }
+            if admin { 9 } else { 0 }
         );
         assert_eq!(
             f["data"]["space"]["my_rank"],

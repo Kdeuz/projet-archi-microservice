@@ -259,11 +259,11 @@ async fn all_members_policy_gives_invite_members(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn the_admin_view_has_eight_rights_and_no_rank(pool: PgPool) {
+async fn the_admin_view_has_nine_rights_and_no_rank(pool: PgPool) {
     let core = Core::new(pool).await;
     let g = trio(&core).await;
     let space = space_of(&core, g.a, g.space).await;
-    assert_eq!(space["my_permissions"].as_array().unwrap().len(), 8);
+    assert_eq!(space["my_permissions"].as_array().unwrap().len(), 9);
     assert_eq!(space["my_rank"], Value::Null);
 }
 

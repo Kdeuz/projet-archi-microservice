@@ -141,7 +141,7 @@ async fn owner_holds_every_permission_at_the_top(pool: PgPool) {
     let core = Core::new(pool).await;
     let k = club(&core).await;
     let space = space_of(&core, k.a, k.space).await;
-    assert_eq!(space["my_permissions"].as_array().unwrap().len(), 8);
+    assert_eq!(space["my_permissions"].as_array().unwrap().len(), 9);
     assert_eq!(space["my_rank"], Value::Null);
     let list = core.get("/spaces", k.a).await;
     assert_eq!(list.body["spaces"][0]["my_rank"], Value::Null);
@@ -199,7 +199,7 @@ async fn migration_gives_existing_and_new_servers_the_invite_default(pool: PgPoo
             .await
             .unwrap();
     assert_eq!(all, vec![vec!["invite_members".to_owned()]; 2]);
-    // La base refuse un droit hors des huit.
+    // La base refuse un droit hors des neuf.
     let bad = sqlx::query("UPDATE servers SET default_permissions = '{fly}'")
         .execute(&pool)
         .await;
