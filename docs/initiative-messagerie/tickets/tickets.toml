@@ -64,6 +64,7 @@ after = [
   { epic = 2, needs = "messages en MP" },
   { epic = 3, needs = "messages en groupe privé" },
   { epic = 4, needs = "messages en salon" },
+  { epic = 5, needs = "droits, muet, salons privés et alertes dans core" },
 ]
 
 [[epic]]

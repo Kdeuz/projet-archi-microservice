@@ -1,0 +1,219 @@
+# Stories de l'epic Messages enrichis (E06).
+# L'ordre des tables est l'ordre de construction. Un `id` n'est jamais réutilisé.
+# Règle de découpage : chaque story est backend ou frontend, jamais les deux.
+# Une story frontend dépend de la story backend dont elle consomme le contrat.
+# Deux voies : backend (1 à 7) et frontend (8 à 10). Dans chaque voie, les stories touchent le même code et s'enchaînent.
+# La story 5 touche seule la crate `egress-guard` : elle peut se construire en parallèle des stories 1 à 4.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Backend : réactions et épingles"
+description = "Un membre réagit par un emoji Unicode et retire sa réaction ; un modérateur épingle dans un groupe ou un salon, chacun dans un MP ; chaque changement avance `seq`, part en `message.updated` avec `me` propre au lecteur, et la suppression ou le retrait d'un message efface réactions et épingle. Elle pose le chemin commun des écritures enrichies (AD-68)."
+verify = "Par `curl` et `websocat` sur la pile `compose` : A réagit 👍 à un message de salon ; A reçoit `me` vrai, B `me` faux, `count` = 1 ; B réagit 👍, `count` = 2 ; A réagit `a` et reçoit `422` ; C, muet, réagit et reçoit `403 member_muted` ; B épingle sans `manage_messages` et reçoit `403` ; A, modérateur, épingle, `GET /pins` rend le message ; A supprime le message, réactions et épingle disparaissent. `cargo test -p core` est vert, dont la 21e réaction distincte (`409 reactions_full`) et deux épingles concurrentes à 49 (une `200`, une `409 pins_full`)."
+covers = ["E06-REQ-01", "E06-REQ-02", "E06-REQ-03", "E06-REQ-04", "E06-REQ-05", "E06-REQ-06", "E06-REQ-07", "E06-REQ-08", "E06-REQ-10", "E06-REQ-11", "E06-REQ-12", "E06-REQ-13", "E06-REQ-14", "E06-REQ-15", "E06-REQ-16", "E06-REQ-17", "E06-REQ-18", "E06-REQ-19", "E06-REQ-20"]
+invariants = ["INV-1", "INV-2", "INV-4", "INV-5", "INV-7"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/arch-epic-messages-enrichis.md",
+  "docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml",
+  "docs/veille/messages-enrichis.md",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/arch-epic-messages-enrichis.md (AD-67, AD-68, AD-69, AD-70), section Component and state flows",
+  "architecture — docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/contract.yaml",
+  "architecture — docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/arch-epic-amis-et-mp.md (AD-29, AD-30, AD-31)",
+]
+after = ["2.5", "3.6", "4.6", "5.9"]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Backend : réponses citées et mentions"
+description = "Un membre répond en citant un message de la même conversation, et la citation suit l'état du message cité ; `core` retient les mentions `<@user_id>`, `<@&role_id>` et `@everyone` permises, hors code, et le droit `mention_everyone` s'ajoute aux huit droits de E05."
+verify = "Par `curl` : A répond à un message de B, `reply_to` porte l'extrait ; B supprime son message, `reply_to.content` devient `null` ; A répond à un message d'une autre conversation et reçoit `422` ; dans un salon privé, A mentionne C sans accès, `mentions.user_ids` vide, envoi `201` ; B, sans `mention_everyone`, envoie `@everyone`, non retenu ; le propriétaire accorde `mention_everyone` à B, `@everyone` et `<@&role_id>` sont retenus. `cargo test -p core` est vert, dont 21 cibles (`422`) et un jeton dans un bloc de code ignoré."
+covers = ["E06-REQ-07", "E06-REQ-08", "E06-REQ-21", "E06-REQ-22", "E06-REQ-23", "E06-REQ-24", "E06-REQ-25", "E06-REQ-26", "E06-REQ-27", "E06-REQ-28", "E06-REQ-29", "E06-REQ-30", "E06-REQ-31", "E06-REQ-32", "E06-REQ-33"]
+invariants = ["INV-1", "INV-2", "INV-7"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/arch-epic-messages-enrichis.md",
+  "docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/contract.yaml",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/arch-epic-messages-enrichis.md (AD-71, AD-72, AD-78)",
+  "architecture — docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle.md (AD-58, AD-60)",
+]
+after = [1]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Backend : fils"
+description = "Un membre ouvre un fil nommé sur un message d'un MP, d'un groupe ou d'un salon ; le fil est une conversation fille avec son `seq`, son historique, sa saisie et sa position de lecture, lue et écrite par les seuls lecteurs du parent, et ses messages de salon passent la porte de modération. `Access::of`, `recipients` et `alerts.rs` lisent le salon par `channel_id`."
+verify = "Par `curl` et `websocat` : A ouvre le fil « suite » sur un message de salon privé ; chaque lecteur reçoit `message.updated` avec `thread` ; A ouvre de nouveau et reçoit `200` avec le même fil ; B écrit dans le fil, C sans le rôle reçoit `404` et aucune `delivery` ; A retire le rôle de B, B reçoit `404` ; A ouvre un fil sur un message du fil et reçoit `422` ; la racine est retirée, `thread.name` devient `null` et B envoie encore dans le fil (`201`). `cargo test -p core` est vert, dont le fil d'un MP après un retrait d'ami (`403 dm_refused`) et la cascade d'un salon supprimé."
+covers = ["E06-REQ-04", "E06-REQ-05", "E06-REQ-06", "E06-REQ-09", "E06-REQ-34", "E06-REQ-35", "E06-REQ-36", "E06-REQ-37", "E06-REQ-38", "E06-REQ-39", "E06-REQ-40", "E06-REQ-41", "E06-REQ-42"]
+invariants = ["INV-1", "INV-2", "INV-4", "INV-5"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/arch-epic-messages-enrichis.md",
+  "docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle.md",
+  "docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/arch-epic-serveurs-et-salons.md",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/arch-epic-messages-enrichis.md (AD-68, AD-73), sections Data schema and migrations, Component and state flows",
+  "architecture — docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle.md (AD-60, AD-63)",
+  "architecture — docs/initiative-messagerie/tickets/epic-serveurs-et-salons/arch-epic-serveurs-et-salons/arch-epic-serveurs-et-salons.md (AD-49)",
+]
+after = [2]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 4
+type = "story"
+title = "Backend : sondages"
+description = "Un membre envoie un sondage de 2 à 10 options, à choix unique ou multiple, clos à une durée de la liste ; chacun vote et change son vote jusqu'à la clôture, voit les comptes sans les votants, et l'auteur clôt avant l'échéance. Un message à sondage ne s'édite pas."
+verify = "Par `curl` : A envoie un sondage à 3 options en choix unique, 1 h ; B vote l'option 1, chaque lecteur reçoit `message.updated` avec `count`, B voit `my_votes` = [1], C `my_votes` = [] ; B vote [0, 2] et reçoit `422` ; B vote [] et son vote disparaît ; C clôt et reçoit `403 not_author` ; A clôt, B vote et reçoit `409 poll_closed` ; A édite et reçoit `409 poll_not_editable`. `cargo test -p core` est vert, dont une durée de 2 h (`422`), un vote après `closes_at` (`409 poll_closed`) et la suppression du message qui efface options et votes."
+covers = ["E06-REQ-03", "E06-REQ-05", "E06-REQ-08", "E06-REQ-43", "E06-REQ-44", "E06-REQ-45", "E06-REQ-46", "E06-REQ-47", "E06-REQ-48", "E06-REQ-49", "E06-REQ-50", "E06-REQ-51", "E06-REQ-52", "E06-REQ-53", "E06-REQ-54"]
+invariants = ["INV-1", "INV-2", "INV-4", "INV-7"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/arch-epic-messages-enrichis.md",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/arch-epic-messages-enrichis.md (AD-67, AD-68, AD-74), section Component and state flows",
+  "architecture — docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/contract.yaml",
+]
+after = [3]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 5
+type = "story"
+title = "Backend : crate egress-guard"
+description = "La crate `crates/egress-guard` est le seul client HTTP vers une URL fournie par un utilisateur : elle résout le nom, refuse toute adresse non publique, se connecte à l'adresse validée, revalide chaque redirection et coupe le corps à son plafond (AD-9, AD-75)."
+verify = "`cargo test -p egress-guard` est vert : `http://127.0.0.1/`, `http://10.0.0.1/`, `http://169.254.169.254/`, `http://[::1]/`, `http://[::ffff:127.0.0.1]/`, un nom qui résout en `127.0.0.1`, une redirection vers `http://localhost/`, `ftp://`, le port 8080 et `http://u:p@site/` sont refusés ; un serveur de test injecté par l'API sert une page au-delà de 512 Kio, coupée ; un serveur lent dépasse le délai et est refusé ; 4 redirections sont refusées. `cargo clippy --workspace` est vert."
+covers = ["E06-REQ-58", "E06-REQ-59", "E06-REQ-60"]
+invariants = ["INV-1"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/arch-epic-messages-enrichis.md",
+  "docs/initiative-messagerie/arch-spine-messagerie/arch-spine-messagerie.md",
+  "docs/veille/messages-enrichis.md",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/arch-epic-messages-enrichis.md (AD-75), sections Component and state flows, Stack",
+  "architecture — docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/contract.yaml, section egress_guard",
+  "architecture — docs/initiative-messagerie/arch-spine-messagerie/arch-spine-messagerie.md (AD-9)",
+  "research — docs/veille/messages-enrichis.md",
+]
+after = ["5.9"]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 6
+type = "story"
+title = "Backend : aperçu des liens"
+description = "`core` retient les 3 premières URL d'un message et publie `core.message.links_found` ; `media` lit chaque page par `egress-guard`, stocke l'image en fichier `link_preview` et publie `media.link_previews.ready` ; `core` attache les aperçus si les URL n'ont pas changé, sinon libère les images. L'envoi ne fait aucun appel sortant."
+verify = "Sur la pile `compose` avec un site de test public au réseau : A envoie un message à lien, reçoit `201` sans aperçu, puis `message.updated` avec `link_previews` (titre, description, `image_file_id`) ; `GET /api/media/link-previews/{file_id}` rend l'image ; A envoie `http://127.0.0.1:5432/`, aucun aperçu et aucun rejeu ; A édite l'URL avant l'arrivée de l'aperçu, l'ancien est écarté et son fichier libéré ; A supprime le message, `core.file.released` part pour chaque image. `cargo test -p core -p media` est vert, dont une page HTML tronquée lue par `scraper`."
+covers = ["E06-REQ-01", "E06-REQ-08", "E06-REQ-55", "E06-REQ-56", "E06-REQ-57", "E06-REQ-61", "E06-REQ-62", "E06-REQ-63", "E06-REQ-64"]
+okrs = ["OKR-1"]
+invariants = ["INV-1", "INV-2", "INV-7"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/arch-epic-messages-enrichis.md",
+  "docs/adr/ADR-0005-consommateur-sans-perte.md",
+  "docs/veille/messages-enrichis.md",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/arch-epic-messages-enrichis.md (AD-75, AD-76), sections Data schema and migrations, Component and state flows",
+  "architecture — docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/contract.yaml, sections events, jetstream, media_files",
+  "adr — docs/adr/ADR-0005-consommateur-sans-perte.md",
+  "architecture — docs/initiative-messagerie/tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/arch-epic-comptes-et-profils.md (AD-27)",
+]
+after = [4, 5]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 7
+type = "story"
+title = "Backend : compte supprimé, export et test de charge"
+description = "Un compte supprimé perd ses réactions et ses votes et sort des mentions retenues ; un export joint ses réactions et ses votes ; le test de charge de E04 est rejoué à 50 connectés avec un message enrichi sur cinq."
+verify = "Par `curl` : B réagit, vote et est mentionné, puis supprime son compte ; les comptes baissent à la lecture suivante, `mention_user_ids` ne contient plus B, `pinned_by` et `created_by` de B passent à `null` ; un export de C contient `core.reactions` et `core.poll_votes`. `cargo test -p core` est vert. `docker compose run k6` au palier 50, un message sur cinq avec mention, réponse et lien `https://example.invalid/`, passe le seuil `p(95)<1000` et rapporte l'écart à 300 ms."
+covers = ["E06-REQ-70", "E06-REQ-71", "E06-REQ-72"]
+okrs = ["OKR-1"]
+invariants = ["INV-7"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/arch-epic-messages-enrichis.md",
+  "docs/initiative-messagerie/tickets/epic-serveurs-et-salons/tickets/story-backend-test-de-charge-des-serveurs.md",
+  "docs/initiative-messagerie/tickets/epic-droits-et-moderation-manuelle/tickets/story-backend-journal-d-audit-lisible-compte-supprime-et-export.md",
+  "docs/veille/k6-test-de-charge.md",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/arch-epic-messages-enrichis.md (AD-78), section Component and state flows",
+  "architecture — docs/initiative-messagerie/tickets/epic-amis-et-mp/arch-epic-amis-et-mp/arch-epic-amis-et-mp.md (AD-34)",
+  "architecture — docs/initiative-messagerie/tickets/epic-comptes-et-profils/arch-epic-comptes-et-profils/arch-epic-comptes-et-profils.md (AD-28)",
+]
+after = [6]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 8
+type = "story"
+title = "Frontend : Markdown, réponses et mentions"
+description = "Le client rend le Markdown par une liste blanche d'éléments Lit dans les MP, groupes et salons, cite un message en réponse et propose les membres et les rôles à mentionner, sans HTML fourni par un utilisateur. Elle consomme les stories 1 et 2."
+covers = ["E06-REQ-21", "E06-REQ-23", "E06-REQ-25", "E06-REQ-27", "E06-REQ-28", "E06-REQ-65", "E06-REQ-66", "E06-REQ-67", "E06-REQ-68", "E06-REQ-69"]
+invariants = ["INV-2"]
+context = [
+  "docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/contract.yaml",
+  "docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/arch-epic-messages-enrichis.md",
+  "docs/veille/messages-enrichis.md",
+]
+references = [
+  "architecture — docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/arch-epic-messages-enrichis.md (AD-71, AD-72, AD-77), sections Component and state flows, Stack",
+  "architecture — docs/initiative-messagerie/arch-spine-messagerie/arch-spine-messagerie.md, section Consistency conventions",
+]
+after = [1, 2, "2.8", "3.8", "4.8", "5.8"]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 9
+type = "story"
+title = "Frontend : réactions, épingles et sondages"
+description = "Le client pose et retire des réactions, épingle et liste les épingles, crée un sondage, vote et clôt, et cache chaque action qu'un muet ou un membre sans droit ne peut pas faire. Elle consomme les stories 1 et 4."
+covers = ["E06-REQ-10", "E06-REQ-11", "E06-REQ-16", "E06-REQ-18", "E06-REQ-20", "E06-REQ-43", "E06-REQ-45", "E06-REQ-47", "E06-REQ-50", "E06-REQ-52"]
+context = ["docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/contract.yaml"]
+after = [1, 4, 8]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 10
+type = "story"
+title = "Frontend : fils et aperçus des liens"
+description = "Le client ouvre un fil sur un message, le liste et y écrit comme dans une conversation, et affiche les aperçus des liens avec l'image servie par `media`. Elle consomme les stories 3 et 6."
+covers = ["E06-REQ-34", "E06-REQ-39", "E06-REQ-40", "E06-REQ-55", "E06-REQ-64"]
+context = ["docs/initiative-messagerie/tickets/epic-messages-enrichis/arch-epic-messages-enrichis/contract.yaml"]
+after = [3, 6, 9]
+hitl = false
+risk = "medium"
+refine = true

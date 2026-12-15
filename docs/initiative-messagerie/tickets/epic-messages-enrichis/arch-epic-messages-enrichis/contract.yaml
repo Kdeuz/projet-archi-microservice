@@ -1,0 +1,183 @@
+# Contracts owned by epic E06 (rich messages).
+# Companion of arch-epic-messages-enrichis.md. Extends the E05 contract
+# (../../epic-droits-et-moderation-manuelle/arch-epic-droits-et-moderation-manuelle/contract.yaml),
+# the E02 contract (../../epic-amis-et-mp/arch-epic-amis-et-mp/contract.yaml) and the E01 contract
+# (../../epic-comptes-et-profils/arch-epic-comptes-et-profils/contract.yaml):
+# envelope, error format, message routes, files and client rules are defined there.
+# Field names are snake_case, dates are RFC 3339 UTC, ids are UUIDv7.
+version: 1
+status: final
+
+permissions:                     # appended to the E05 list (AD-58, AD-72); added to every CHECK of permissions
+  mention_everyone: "mention @everyone in a group or a channel, and a role in a channel; not in the default value of default_permissions, the owner may add it"
+
+errors:                          # added to ProblemCode in crates/common
+  codes:
+    reactions_full: 409          # message_max_reactions distinct emoji reached
+    pins_full: 409               # conversation_max_pins reached
+    poll_closed: 409             # vote or close after closes_at
+    poll_not_editable: 409       # PATCH of a message that carries a poll
+    # not_found (404): non-member, private channel the caller does not read, thread of such a channel (INV-2)
+    # member_muted (403): reaction, pin, vote, poll close, thread by a muted member (AD-68)
+    # dm_refused (403): rich write in a dm without an accepted friendship (AD-31)
+    # not_author (403): poll close by another member
+    # permission_denied (403): pin in a group or channel without manage_messages
+    # message_deleted, message_removed (409): rich write on an erased message; reply to an erased message
+    # validation_failed (422): invalid emoji, reply_to_id of another conversation, more than 20 mention targets,
+    #                          poll outside limits, root of a thread inside a thread, thread name outside limits
+
+limits:                          # configuration defaults, environment variables
+  message_max_reactions: 20      # distinct emoji per message
+  conversation_max_pins: 50
+  reply_excerpt_chars: 200       # Unicode scalar values of reply_to.content
+  message_max_mentions: 20       # distinct user_ids + role_ids retained
+  thread_name: { min: 1, max: 100 }   # Unicode scalar values, trimmed, no control characters
+  poll:
+    options: { min: 2, max: 10 }
+    option_label: { min: 1, max: 100 }
+    duration_hours: { allowed: [1, 4, 8, 24, 72, 168] }   # Winston's pick inside the product owner's range 1 h to 7 d (2026-12-15)
+  link_previews:
+    urls_per_message: 3
+    title_chars: 200
+    description_chars: 500
+    site_name_chars: 100
+    media_concurrency: 4         # events processed at once by media
+  threads_page: { default: 50, max: 100 }   # cursor: thread conversation_id (UUIDv7, creation order)
+
+egress_guard:                    # crates/egress-guard (AD-9, AD-75); configuration defaults, environment variables
+  schemes: [http, https]
+  ports: [80, 443]
+  userinfo: refused
+  connect_timeout_ms: 2000
+  total_timeout_ms: 5000
+  max_redirects: 3               # each target revalidated as a new request
+  max_body_bytes: { html: 524288, image: 2097152 }
+  content_types:
+    html: [text/html, application/xhtml+xml]
+    image: [image/png, image/jpeg, image/gif, image/webp]   # also checked by magic bytes (infer)
+  denied_ranges:                 # every resolved address must be outside these; one denied address refuses the request
+    ipv4: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24,
+           192.0.2.0/24, 192.88.99.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4]
+    ipv6: ["::/128", "::1/128", "::ffff:0:0/96 (checked as the mapped IPv4)", "64:ff9b::/96 (checked as the embedded IPv4)",
+           "2002::/16 (6to4, checked as the embedded IPv4)", "fc00::/7", "fe80::/10", "ff00::/8", "2001:db8::/32"]
+  request: { cookies: none, authorization: none, user_agent: "fixed string, no user data" }
+  errors: [scheme_refused, port_refused, userinfo_refused, address_refused, too_many_redirects, timeout, too_large, content_type_refused, http_status]   # internal to media, never shown to a client
+
+http:
+  core:                          # prefix /api/core; every route needs the access token and starts with Access::of
+    - { method: POST, path: "/conversations/{conversation_id}/messages",
+        body: { content: string, reply_to_id: "uuid, optional", poll: "{ options: [string], multiple: bool, duration_hours: int }, optional" },
+        responses: { 201: message, 409: "[message_deleted, message_removed]: reply to an erased message", 422: "validation_failed: reply_to_id of another conversation, poll outside limits, more than 20 mention targets" } }   # E02 route, body extended
+    - { method: PATCH, path: "/conversations/{conversation_id}/messages/{message_id}", body: { content: string },
+        responses: { "E02 and E05 responses": "unchanged", 409: poll_not_editable } }   # mentions recomputed; link previews requested again when link_urls changes
+    - { method: PUT, path: "/conversations/{conversation_id}/messages/{message_id}/reactions/{emoji}",
+        responses: { 200: "message; no seq change when the reaction already exists", 403: [member_muted, dm_refused], 404: not_found, 409: [reactions_full, message_deleted, message_removed], 422: "validation_failed: not one Unicode emoji" } }   # emoji percent-encoded in the path
+    - { method: DELETE, path: "/conversations/{conversation_id}/messages/{message_id}/reactions/{emoji}",
+        responses: { 200: "message; no seq change when the reaction is absent", 403: [member_muted, dm_refused], 404: not_found, 409: [message_deleted, message_removed] } }   # own reaction only
+    - { method: PUT, path: "/conversations/{conversation_id}/messages/{message_id}/pin",
+        responses: { 200: "message; no seq change when already pinned", 403: [permission_denied, member_muted, dm_refused], 404: not_found, 409: [pins_full, message_deleted, message_removed] } }   # group, channel: manage_messages; dm: either participant
+    - { method: DELETE, path: "/conversations/{conversation_id}/messages/{message_id}/pin",
+        responses: { 200: "message; no seq change when not pinned", 403: [permission_denied, member_muted, dm_refused], 404: not_found } }
+    - { method: GET, path: "/conversations/{conversation_id}/pins",
+        responses: { 200: { messages: "[message], latest pin first" }, 404: not_found } }
+    - { method: POST, path: "/conversations/{conversation_id}/messages/{message_id}/thread", body: { name: string },
+        responses: { 201: thread, 200: "thread: the message already has one", 403: [member_muted, dm_refused], 404: not_found, 409: [message_deleted, message_removed], 422: "validation_failed: name outside limits, or the conversation is a thread" } }
+    - { method: GET, path: "/conversations/{conversation_id}/threads", query: { before: "thread conversation_id, optional", limit: "int, optional" },
+        responses: { 200: { threads: "[thread], newest first" }, 404: not_found, 422: validation_failed } }
+    - { method: PUT, path: "/conversations/{conversation_id}/messages/{message_id}/poll/votes", body: { options: "[int], positions; empty: withdraw" },
+        responses: { 200: message, 403: [member_muted, dm_refused], 404: "not_found, also for a message without poll", 409: [poll_closed, message_deleted, message_removed], 422: "validation_failed: unknown position, duplicate, more than one option when multiple is false" } }
+    - { method: POST, path: "/conversations/{conversation_id}/messages/{message_id}/poll/close",
+        responses: { 200: message, 403: [member_muted, dm_refused, not_author], 404: "not_found, also for a message without poll", 409: [message_deleted, message_removed, poll_closed] } }   # sets polls.closed_at
+  media:                         # prefix /api/media
+    - { method: GET, path: "/link-previews/{file_id}",
+        responses: { 200: "image bytes, Content-Type from the stored file, Cache-Control private", 404: not_found } }   # any valid access token, no signed URL (AD-76)
+  changed_by_e06:                # E02, E03, E04 and E05 routes, new behavior
+    - "every route of a thread: access of its parent conversation; a thread of a private channel answers 404 to a member who does not read the channel"
+    - "GET /conversations: threads are not listed"
+    - "DELETE /conversations/{id}/messages/{message_id} and POST …/removal: also erase reactions, poll, votes, mentions, link previews and pin; release preview images by core.file.released; the thread and its messages stay, writable, its name becomes null"
+    - "order of checks on every rich write: access 404, mute 403, dm friendship 403, permission or author 403, message state 409, body 422, own rule 409"
+    - "moderation_gate on a poll in a channel: question then option labels"
+    - "GET /conversations/{id}/messages, /changes: message carries the rich fields, reactions[].me and poll.my_votes for the caller"
+    - "POST /conversations/{id}/messages/{message_id}/reports: also for a message of a thread; the alert reads the channel of the parent"
+    - "typing in a thread: recipients of the parent conversation"
+
+types:
+  message:                       # E02 type, extended (AD-67)
+    reactions: "[{ emoji: string, count: int, me: bool }]"   # order of the first reaction of each emoji; me: per recipient
+    pinned_at: "datetime | null"
+    reply_to: "{ id: uuid, author_id: uuid | null, state: message_state, content: string | null } | null"   # computed at read time; content cut to reply_excerpt_chars, null when erased
+    mentions: { user_ids: "[uuid]", role_ids: "[uuid]", everyone: bool }   # retained targets only (AD-72)
+    thread: "{ conversation_id: uuid, name: string | null } | null"   # thread whose root is this message; name null once the root is erased
+    poll: "{ options: [{ label: string, count: int }], multiple: bool, closes_at: datetime, closed_at: datetime | null, closed: bool, my_votes: [int] } | null"   # closed = closed_at set or now >= closes_at   # my_votes: per recipient; voters never listed
+    link_previews: "[link_preview]"   # empty until media.link_previews.ready is applied
+  link_preview:
+    url: string
+    title: "string | null"
+    description: "string | null"
+    site_name: "string | null"
+    image_file_id: "uuid | null"   # served by GET /api/media/link-previews/{file_id}
+  thread:
+    conversation_id: uuid
+    parent_id: uuid
+    root_message_id: uuid
+    name: "string | null"      # null once the root is erased
+    created_by: "uuid | null"    # null: deleted account
+    created_at: datetime
+    seq: int
+
+enums:
+  conversation_kind: [dm, group, channel, thread]   # E06 adds thread
+  permission: [invite_members, mute_members, kick_members, ban_members, manage_messages, view_audit_log, manage_roles, manage_webhooks, mention_everyone]
+
+mentions:                        # AD-72; parsed by core on send and edit, outside code spans and code blocks
+  syntax:
+    user: "<@{user_id}>"
+    role: "<@&{role_id}>"
+    everyone: "@everyone"
+  retained:
+    user: "the user reads the conversation (dm participant, space member, reader of the channel)"
+    role: "a role of the server, in a channel or a thread of a channel, when the author holds mention_everyone"
+    everyone: "in a group, a channel or their threads, when the author holds mention_everyone"
+  not_retained: "kept as text, no error"
+
+events:                          # JetStream, outbox of the producer (AD-6)
+  core.message.links_found: { message_id: uuid, conversation_id: uuid, urls: "[string], 1 to 3, http or https" }   # in the transaction of a send or edit that changes link_urls
+  media.link_previews.ready: { message_id: uuid, conversation_id: uuid, urls: "[string], as received", previews: "[link_preview], failed URLs left out" }   # core applies it when urls = link_urls
+  # core.file.released (E03): also for each image of a dropped or erased preview; owner_id = message_id
+
+jetstream:
+  durable_consumers:             # policy from the E01 contract (ADR-0005)
+    media: { add_filter: ["core.message.links_found"] }      # media already reads the CORE stream
+    core: { add_streams: [MEDIA], add_filter: ["media.link_previews.ready"] }
+
+media_files:
+  purpose: link_preview          # added to files_purpose_check; owner_id = message_id
+
+websocket:
+  server_to_client:
+    # No new frame (AD-67).
+  changed_by_e06:
+    - "message.updated: also after a reaction, a pin, a vote, a poll close, a thread opening on its root, and applied link previews; reactions[].me and poll.my_votes per recipient"
+    - "message.created and message.updated of a thread: conversation_id is the thread"
+  client_rules:
+    - "render content by the E06 Markdown renderer only (AD-77); never unsafeHTML or innerHTML on user content"
+    - "links: http and https only; rel noopener noreferrer nofollow ugc; target _blank; no masked link"
+    - "mention tokens: username from the local member list, else @inconnu"
+    - "link preview image: GET /api/media/link-previews/{file_id} only, never the external URL"
+    - "poll closed state: compare closes_at to the client clock; no frame at closes_at"
+    - "a thread is a conversation: same seq, gap and /changes rules as its parent (AD-29)"
+
+markdown:                        # AD-77; client only, the server stores raw text
+  inline: { bold: "**x**", italic: "*x* or _x_", strikethrough: "~~x~~", underline: "__x__", spoiler: "||x||", code: "`x`", autolink: "http(s)://…" }
+  block: { code_block: "``` fenced, no highlighting ```", quote: "> x", list: "- x, 1. x" }
+  excluded: [headings, images, tables, raw HTML, masked links]
+  elements: [strong, em, s, u, code, pre, blockquote, ul, ol, li, a, span.spoiler, span.mention, br]
+
+export_parts:                    # appended to identity EXPORT_PARTS
+  core.reactions: "reactions made by the user: message id, conversation id, emoji, created_at"
+  core.poll_votes: "votes of the user: message id, conversation id, option label, created_at"
+
+account_deleted:                 # consumer identity.user.deleted, added to AD-34
+  - "delete message_reactions and poll_votes of the user; no seq change"
+  - "remove the user id from mention_user_ids; content keeps the token"
+  - "set pinned_by and conversations.created_by to null"
