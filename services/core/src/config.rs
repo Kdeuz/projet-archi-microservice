@@ -42,6 +42,8 @@ pub struct Config {
     pub history_page_max: i64,
     pub alerts_page_default: i64,
     pub alerts_page_max: i64,
+    pub audit_log_page_default: i64,
+    pub audit_log_page_max: i64,
     /// Plus de messages changés que cette borne : `/changes` répond `reset: true`.
     pub changes_reset_after: i64,
     pub latency_batch_max: usize,
@@ -106,6 +108,8 @@ impl Config {
             history_page_max: number("HISTORY_PAGE_MAX", 100)? as i64,
             alerts_page_default: number("ALERTS_PAGE_DEFAULT", 50)? as i64,
             alerts_page_max: number("ALERTS_PAGE_MAX", 100)? as i64,
+            audit_log_page_default: number("AUDIT_LOG_PAGE_DEFAULT", 50)? as i64,
+            audit_log_page_max: number("AUDIT_LOG_PAGE_MAX", 100)? as i64,
             changes_reset_after: number("CHANGES_RESET_AFTER", 500)? as i64,
             latency_batch_max: number("LATENCY_BATCH_MAX", 50)? as usize,
             latency_batch_interval: Duration::from_secs(number(

@@ -1,4 +1,4 @@
-//! Parts d'export de `core` (AD-28) : `core.friendships`, `core.blocks`, `core.messages`, `core.memberships`, `core.invites`.
+//! Parts d'export de `core` (AD-28) : `core.friendships`, `core.blocks`, `core.messages`, `core.memberships`, `core.invites`, `core.reports`.
 
 use async_nats::jetstream::object_store::ObjectStore;
 use common::{
@@ -28,7 +28,7 @@ fn text_rows(rows: &[PgRow], columns: usize) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// `identity.export.requested` : écrit les cinq parts de l'utilisateur, puis publie cinq
+/// `identity.export.requested` : écrit les six parts de l'utilisateur, puis publie six
 /// `core.export.part_ready` par l'outbox. Rejoué : mêmes noms d'objets, mêmes événements.
 pub async fn write_parts(
     tx: &mut PgConnection,
@@ -68,11 +68,25 @@ pub async fn write_parts(
         "SELECT s.id::text, s.kind, s.name, m.nickname, \
                 COALESCE(g.admin_id = m.user_id, false)::text, \
                 to_char(m.joined_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-                COALESCE(sv.owner_id = m.user_id, false)::text \
+                COALESCE(sv.owner_id = m.user_id, false)::text, \
+                COALESCE((SELECT json_agg(r.name ORDER BY r.position DESC) \
+                          FROM member_roles mr JOIN roles r ON r.id = mr.role_id \
+                          WHERE mr.space_id = m.space_id AND mr.user_id = m.user_id), '[]')::text, \
+                to_char(m.muted_until AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
          FROM members m JOIN spaces s ON s.id = m.space_id \
          LEFT JOIN groups g ON g.space_id = s.id \
          LEFT JOIN servers sv ON sv.space_id = s.id \
          WHERE m.user_id = $1 ORDER BY m.joined_at, s.id",
+    )
+    .bind(user_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let reports = sqlx::query(
+        "SELECT a.message_id::text, a.conversation_id::text, \
+                to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+                a.status \
+         FROM alert_reports r JOIN moderation_alerts a ON a.id = r.alert_id \
+         WHERE r.reporter_id = $1 ORDER BY r.created_at, r.alert_id",
     )
     .bind(user_id)
     .fetch_all(&mut *tx)
@@ -126,8 +140,10 @@ pub async fn write_parts(
                     "is_admin",
                     "joined_at",
                     "is_owner",
+                    "role_names",
+                    "muted_until",
                 ],
-                &text_rows(&memberships, 7),
+                &text_rows(&memberships, 9),
             )?,
         ),
         (
@@ -142,6 +158,18 @@ pub async fn write_parts(
                     "uses",
                 ],
                 &text_rows(&invites, 6),
+            )?,
+        ),
+        (
+            "core.reports",
+            export::csv(
+                &[
+                    "message_id",
+                    "conversation_id",
+                    "created_at",
+                    "alert_status",
+                ],
+                &text_rows(&reports, 4),
             )?,
         ),
     ];

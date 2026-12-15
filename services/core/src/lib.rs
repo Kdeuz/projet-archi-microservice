@@ -45,6 +45,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(|| async {}))
         .merge(alerts::routes())
+        .merge(audit::routes())
         .merge(friends::routes())
         .merge(invites::routes())
         .merge(blocks::routes())

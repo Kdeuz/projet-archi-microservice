@@ -9,12 +9,13 @@ use uuid::Uuid;
 
 use support::*;
 
-const PARTS: [&str; 5] = [
+const PARTS: [&str; 6] = [
     "core.friendships",
     "core.blocks",
     "core.messages",
     "core.memberships",
     "core.invites",
+    "core.reports",
 ];
 
 async fn part(core: &Core, export_id: Uuid, part: &str) -> String {
@@ -43,7 +44,7 @@ async fn outbox_parts(core: &Core) -> Vec<(String, String)> {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn export_writes_five_parts_with_only_own_messages(pool: PgPool) {
+async fn export_writes_six_parts_with_only_own_messages(pool: PgPool) {
     let core = Core::new(pool).await;
     let (conv, a, b) = core.open_dm("alice", "bob").await;
     for i in 0..3 {
@@ -84,7 +85,7 @@ async fn export_writes_five_parts_with_only_own_messages(pool: PgPool) {
     assert!(friendships.contains(&a.to_string()) && friendships.contains("accepted"));
 
     let events = outbox_parts(&core).await;
-    assert_eq!(events.len(), 5);
+    assert_eq!(events.len(), 6);
     for (p, name) in &events {
         assert!(PARTS.contains(&p.as_str()));
         assert_eq!(name, &common::export::object_name(export_id, p));
@@ -101,7 +102,7 @@ async fn replayed_export_rewrites_the_same_objects(pool: PgPool) {
     let first = Core::event("identity.export.requested", data.clone());
     assert!(core.process(&first).await);
     assert!(!core.process(&first).await);
-    assert_eq!(outbox_parts(&core).await.len(), 5);
+    assert_eq!(outbox_parts(&core).await.len(), 6);
     let before = part(&core, export_id, "core.messages").await;
     // `identity` republie la demande à mi-délai : autre événement, mêmes noms.
     assert!(
@@ -110,11 +111,11 @@ async fn replayed_export_rewrites_the_same_objects(pool: PgPool) {
     );
     assert_eq!(part(&core, export_id, "core.messages").await, before);
     let events = outbox_parts(&core).await;
-    assert_eq!(events.len(), 10);
+    assert_eq!(events.len(), 12);
     let mut names: Vec<_> = events.iter().map(|(_, n)| n.clone()).collect();
     names.sort();
     names.dedup();
-    assert_eq!(names.len(), 5);
+    assert_eq!(names.len(), 6);
     assert!(m.body["id"].is_string());
 }
 
@@ -169,9 +170,9 @@ async fn memberships_part_lists_one_row_per_space_and_group_messages_are_exporte
     );
     let memberships = part(&core, export_id, "core.memberships").await;
     let expected = format!(
-        "space_id,kind,name,nickname,is_admin,joined_at,is_owner\n\
-         {},group,Les amis,bob,true,2026-01-01T00:00:00Z,false\n\
-         {f},group,,,false,2026-02-01T00:00:00Z,false\n",
+        "space_id,kind,name,nickname,is_admin,joined_at,is_owner,role_names,muted_until\n\
+         {},group,Les amis,bob,true,2026-01-01T00:00:00Z,false,[],\n\
+         {f},group,,,false,2026-02-01T00:00:00Z,false,[],\n",
         t.space
     );
     assert_eq!(memberships, expected);
@@ -201,12 +202,16 @@ async fn server_membership_names_the_owner_and_invites_part_lists_created_links(
             .lines()
             .find(|l| l.contains(&t.space.to_string()))
             .unwrap();
-        assert!(
-            memberships.starts_with("space_id,kind,name,nickname,is_admin,joined_at,is_owner\n")
-        );
+        assert!(memberships.starts_with(
+            "space_id,kind,name,nickname,is_admin,joined_at,is_owner,role_names,muted_until\n"
+        ));
         assert!(line.contains(",server,Club,"), "{line}");
         assert!(
-            line.ends_with(if user == t.a { ",true" } else { ",false" }),
+            line.contains(if user == t.a {
+                ",true,[],"
+            } else {
+                ",false,[],"
+            }),
             "{line}"
         );
         let invites = part(&core, export_id, "core.invites").await;
@@ -218,4 +223,84 @@ async fn server_membership_names_the_owner_and_invites_part_lists_created_links(
             assert_eq!(invites.lines().count(), 1, "{invites}");
         }
     }
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn export_carries_roles_mute_and_reports_without_text(pool: PgPool) {
+    let core = Core::new(pool).await;
+    let k = club(&core).await;
+    let id = |v: &serde_json::Value| -> Uuid { v.as_str().unwrap().parse().unwrap() };
+    let mut roles = vec![];
+    for name in ["haut, \"x\"", "bas"] {
+        let r = core
+            .call(
+                "POST",
+                &format!("/servers/{}/roles", k.space),
+                k.a,
+                Some(json!({ "name": name, "permissions": [] })),
+            )
+            .await;
+        assert!(r.status.is_success(), "{:?}", r.body);
+        roles.push(id(&r.body["role_id"]));
+    }
+    let r = core
+        .call(
+            "PUT",
+            &format!("/spaces/{}/members/{}/roles", k.space, k.c),
+            k.a,
+            Some(json!({ "role_ids": roles })),
+        )
+        .await;
+    assert!(r.status.is_success(), "{:?}", r.body);
+    let r = core
+        .call(
+            "PUT",
+            &format!("/spaces/{}/members/{}/mute", k.space, k.c),
+            k.a,
+            Some(json!({ "duration_seconds": 3600 })),
+        )
+        .await;
+    assert!(r.status.is_success(), "{:?}", r.body);
+    let m = core.say(k.b, k.conv, "texte secret").await;
+    let m = id(&m.body["id"]);
+    let r = core
+        .call(
+            "POST",
+            &format!("/conversations/{}/messages/{m}/reports", k.conv),
+            k.c,
+            None,
+        )
+        .await;
+    assert!(r.status.is_success(), "{:?}", r.body);
+    let export_id = Uuid::now_v7();
+    assert!(
+        core.process(&Core::event(
+            "identity.export.requested",
+            json!({ "export_id": export_id, "user_id": k.c }),
+        ))
+        .await
+    );
+    let memberships = part(&core, export_id, "core.memberships").await;
+    let line = memberships.lines().nth(1).unwrap();
+    // Le premier rôle créé a la position la plus haute : il vient en tête.
+    assert!(
+        line.contains(r#","[""haut, \""x\"""", ""bas""]","#),
+        "{line}"
+    );
+    assert!(!line.ends_with(','), "muted_until rempli : {line}");
+    let reports = part(&core, export_id, "core.reports").await;
+    assert!(reports.starts_with("message_id,conversation_id,created_at,alert_status\n"));
+    assert_eq!(reports.lines().count(), 2, "{reports}");
+    assert!(reports.contains(&m.to_string()) && reports.contains(",open"));
+    assert!(!reports.contains("secret"));
+    // Un autre compte n'a rien signalé.
+    let other = Uuid::now_v7();
+    assert!(
+        core.process(&Core::event(
+            "identity.export.requested",
+            json!({ "export_id": other, "user_id": k.b }),
+        ))
+        .await
+    );
+    assert_eq!(part(&core, other, "core.reports").await.lines().count(), 1);
 }
