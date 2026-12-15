@@ -8,7 +8,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
-    conversations::{Access, Scope, internal, reads_channel_sql},
+    conversations::{Access, Scope, internal, not_found, reads_channel_sql},
     permissions,
 };
 
@@ -156,6 +156,7 @@ pub async fn retain(
                 out.user_ids = ordered(&tokens.users, found);
             }
             Scope::Channel { space_id } => {
+                let channel_id = access.channel_id.ok_or_else(not_found)?;
                 let found: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
                     "SELECT m.user_id FROM members m \
                      JOIN channels ch ON ch.conversation_id = $3 \
@@ -164,7 +165,7 @@ pub async fn retain(
                 )))
                 .bind(space_id)
                 .bind(&tokens.users)
-                .bind(access.conversation_id)
+                .bind(channel_id)
                 .fetch_all(&mut *tx)
                 .await
                 .map_err(internal)?;

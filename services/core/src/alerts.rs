@@ -19,7 +19,9 @@ use uuid::Uuid;
 
 use crate::{
     audit,
-    conversations::{Access, Message, Scope, internal, not_found, reads_channel, recipients},
+    conversations::{
+        Access, Message, Scope, channel_of, internal, not_found, reads_channel, recipients,
+    },
     delivery::Deliveries,
     messages::{Write, begin, fetch_message, lock_message, publish, remove_message},
     permissions,
@@ -334,16 +336,10 @@ async fn reads_conversation(
     conversation_id: Uuid,
     user: Uuid,
 ) -> Result<bool, Problem> {
-    let channel: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM channels WHERE conversation_id = $1)")
-            .bind(conversation_id)
-            .fetch_one(&mut *conn)
-            .await
-            .map_err(internal)?;
-    if !channel {
-        return Ok(true);
+    match channel_of(&mut *conn, conversation_id).await? {
+        None => Ok(true),
+        Some(channel_id) => reads_channel(&mut *conn, channel_id, user).await,
     }
-    reads_channel(&mut *conn, conversation_id, user).await
 }
 
 /// Détenteurs de `manage_messages` qui lisent le salon, lus dans la transaction ; les trames
@@ -475,7 +471,8 @@ async fn list(
     }
     let ids: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT a.id FROM moderation_alerts a \
-         LEFT JOIN channels ch ON ch.conversation_id = a.conversation_id \
+         JOIN conversations ac ON ac.id = a.conversation_id \
+         LEFT JOIN channels ch ON ch.conversation_id = COALESCE(ac.parent_id, ac.id) \
          WHERE a.space_id = $1 AND a.status = $2 \
            AND (ch.conversation_id IS NULL OR {}) \
            AND ($4::uuid IS NULL OR (a.opened_at, a.id) < \
@@ -552,10 +549,14 @@ async fn decision(
     };
     let removed = match decided.removed {
         Some((seq, message)) => {
+            let (scope, channel_id, parent_id) =
+                scope_of(&mut tx, decided.conversation_id, decided.space_id).await?;
             let access = Access {
                 conversation_id: decided.conversation_id,
                 me,
-                scope: scope_of(&mut tx, decided.conversation_id, decided.space_id).await?,
+                scope,
+                channel_id,
+                parent_id,
             };
             let users = recipients(&mut tx, &access).await?;
             Some((access, users, seq, message))
@@ -575,16 +576,17 @@ async fn scope_of(
     conn: &mut PgConnection,
     conversation_id: Uuid,
     space_id: Uuid,
-) -> Result<Scope, Problem> {
-    let kind: String = sqlx::query_scalar("SELECT kind FROM conversations WHERE id = $1")
-        .bind(conversation_id)
-        .fetch_one(conn)
-        .await
-        .map_err(internal)?;
-    Ok(if kind == "channel" {
-        Scope::Channel { space_id }
-    } else {
-        Scope::Group { space_id }
+) -> Result<(Scope, Option<Uuid>, Option<Uuid>), Problem> {
+    let parent_id: Option<Uuid> =
+        sqlx::query_scalar("SELECT parent_id FROM conversations WHERE id = $1")
+            .bind(conversation_id)
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(internal)?;
+    let channel_id = channel_of(conn, conversation_id).await?;
+    Ok(match channel_id {
+        Some(_) => (Scope::Channel { space_id }, channel_id, parent_id),
+        None => (Scope::Group { space_id }, None, parent_id),
     })
 }
 
