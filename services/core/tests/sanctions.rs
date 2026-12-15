@@ -401,6 +401,21 @@ async fn unmuting_is_audited_and_idempotent(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
+async fn unmuting_an_elapsed_mute_is_a_no_op(pool: PgPool) {
+    let core = Core::new(pool).await;
+    let (t, d) = setup(&core).await;
+    mute(&core, t.space, t.b, t.c, json!(300)).await;
+    let mut frames = core.frames(&[t.a, t.b, t.c, d]).await;
+    expire_mute(&core, t.space, t.c).await;
+    assert_eq!(
+        unmute(&core, t.space, t.b, t.c).await.status,
+        StatusCode::NO_CONTENT
+    );
+    frames.none(t.a).await;
+    assert_eq!(audit_count(&core, "member.unmuted").await, 0);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
 async fn kicking_a_server_member_removes_him_for_good(pool: PgPool) {
     let core = Core::new(pool).await;
     let (t, d) = setup(&core).await;

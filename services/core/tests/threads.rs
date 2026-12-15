@@ -155,6 +155,31 @@ async fn opening_a_thread_advances_the_parent_only_and_tells_every_reader(pool: 
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
+async fn reopening_a_thread_ignores_the_name(pool: PgPool) {
+    let core = Core::new(pool).await;
+    let k = club(&core).await;
+    let m = say(&core, k.a, k.conv, "x").await;
+    let other = say(&core, k.a, k.conv, "y").await;
+    let first = open(&core, k.a, k.conv, m, "suite").await;
+    assert_eq!(first.status, StatusCode::CREATED, "{:?}", first.body);
+    let t = id(&first.body["conversation_id"]);
+    let too_long = "é".repeat(101);
+    for user in [k.a, k.b] {
+        for name in ["", too_long.as_str()] {
+            let r = open(&core, user, k.conv, m, name).await;
+            assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+            assert_eq!(id(&r.body["conversation_id"]), t);
+            assert_eq!(r.body["name"], json!("suite"));
+        }
+    }
+    let r = open(&core, k.a, k.conv, other, "").await;
+    assert_eq!(
+        problem(&r),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("validation_failed"))
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
 async fn a_thread_opens_in_a_group_and_in_a_dm_but_never_inside_a_thread(pool: PgPool) {
     let core = Core::new(pool).await;
     let g = trio(&core).await;

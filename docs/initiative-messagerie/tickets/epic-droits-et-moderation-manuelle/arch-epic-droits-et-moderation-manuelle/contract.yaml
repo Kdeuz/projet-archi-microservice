@@ -8,7 +8,7 @@
 version: 1
 status: final
 
-permissions:                     # AD-58; core rejects any other value (CHECK on every text[] of permissions)
+permissions:                     # AD-58; core rejects any other value (CHECK on every text[] of permissions); E06 adds mention_everyone (epic-messages-enrichis contract.yaml)
   invite_members: "create an invite link; add a friend to the space"
   mute_members: "mute and unmute a member"
   kick_members: "exclude a member"
@@ -72,7 +72,7 @@ http:
     - { method: PUT, path: "/spaces/{space_id}/members/{user_id}/mute", body: { duration_seconds: int },
         responses: { 200: member, 403: permission_denied, 404: not_found, 422: [validation_failed, cannot_target_self] } }   # mute_members and hierarchy; a new mute replaces the current end; audit member.muted
     - { method: DELETE, path: "/spaces/{space_id}/members/{user_id}/mute",
-        responses: { 204: "unmuted; idempotent, no audit row when not muted", 403: permission_denied, 404: not_found } }   # mute_members and hierarchy; audit member.unmuted
+        responses: { 204: "unmuted; idempotent, no audit row when not muted (muted_until null or past)", 403: permission_denied, 404: not_found, 422: cannot_target_self } }   # mute_members and hierarchy; audit member.unmuted
     - { method: GET, path: "/spaces/{space_id}/bans",
         responses: { 200: { bans: "[{ user_id: uuid, username: string | null, created_at: datetime }]" }, 403: permission_denied, 404: not_found } }   # ban_members
     - { method: PUT, path: "/spaces/{space_id}/bans/{user_id}",
@@ -161,7 +161,7 @@ types:
     created_at: datetime
 
 enums:
-  permission: [invite_members, mute_members, kick_members, ban_members, manage_messages, view_audit_log, manage_roles, manage_webhooks]
+  permission: [invite_members, mute_members, kick_members, ban_members, manage_messages, view_audit_log, manage_roles, manage_webhooks]   # E06 appends mention_everyone
   alert_source: [report, classifier]
   alert_reason: [report, score, no_verdict]
   alert_status: [open, confirmed, rejected]

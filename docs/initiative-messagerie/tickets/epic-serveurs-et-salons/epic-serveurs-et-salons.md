@@ -126,7 +126,7 @@ Membres et propriétaire
 - **E04-REQ-50 — Propriétaire retenu :** SI le propriétaire quitte le serveur, ALORS le système doit refuser le départ.
 - **E04-REQ-51 — Messages gardés :** QUAND un membre quitte le serveur, le système doit garder ses messages dans les salons.
 - **E04-REQ-52 — Liens gardés :** QUAND le créateur d'un lien quitte le serveur, le système doit garder ce lien valide.
-- **E04-REQ-53 — Exclusion fermée :** SI un utilisateur exclut un membre d'un serveur, ALORS le système doit refuser l'exclusion.
+- **E04-REQ-53 — Exclusion fermée :** SI un utilisateur exclut un membre d'un serveur, ALORS le système doit refuser l'exclusion. Remplacée par E05 : l'exclusion d'un serveur est ouverte au droit `kick_members` et à la hiérarchie des rangs (contrat E05, `DELETE /spaces/{id}/members/{user_id}`).
 - **E04-REQ-54 — Transfert :** QUAND le propriétaire transfère son rôle à un membre, le système doit faire de ce membre le seul propriétaire.
 - **E04-REQ-55 — Journal du transfert :** QUAND le propriétaire transfère son rôle, le système doit inscrire ce transfert au journal d'audit.
 

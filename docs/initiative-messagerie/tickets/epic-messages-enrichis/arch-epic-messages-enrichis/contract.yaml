@@ -77,11 +77,11 @@ http:
     - { method: PUT, path: "/conversations/{conversation_id}/messages/{message_id}/pin",
         responses: { 200: "message; no seq change when already pinned", 403: [permission_denied, member_muted, dm_refused], 404: not_found, 409: [pins_full, message_deleted, message_removed] } }   # group, channel: manage_messages; dm: either participant
     - { method: DELETE, path: "/conversations/{conversation_id}/messages/{message_id}/pin",
-        responses: { 200: "message; no seq change when not pinned", 403: [permission_denied, member_muted, dm_refused], 404: not_found } }
+        responses: { 200: "message; no seq change when not pinned", 403: [permission_denied, member_muted, dm_refused], 404: not_found, 409: [message_deleted, message_removed] } }
     - { method: GET, path: "/conversations/{conversation_id}/pins",
         responses: { 200: { messages: "[message], latest pin first" }, 404: not_found } }
     - { method: POST, path: "/conversations/{conversation_id}/messages/{message_id}/thread", body: { name: string },
-        responses: { 201: thread, 200: "thread: the message already has one", 403: [member_muted, dm_refused], 404: not_found, 409: [message_deleted, message_removed], 422: "validation_failed: name outside limits, or the conversation is a thread" } }
+        responses: { 201: thread, 200: "thread: the message already has one; name ignored, not validated", 403: [member_muted, dm_refused], 404: not_found, 409: [message_deleted, message_removed], 422: "validation_failed: name outside limits, or the conversation is a thread" } }
     - { method: GET, path: "/conversations/{conversation_id}/threads", query: { before: "thread conversation_id, optional", limit: "int, optional" },
         responses: { 200: { threads: "[thread], newest first" }, 404: not_found, 422: validation_failed } }
     - { method: PUT, path: "/conversations/{conversation_id}/messages/{message_id}/poll/votes", body: { options: "[int], positions; empty: withdraw" },
