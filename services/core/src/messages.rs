@@ -162,7 +162,7 @@ async fn require_friends(tx: &mut PgConnection, access: &Access) -> Result<(), P
     }
 }
 
-async fn bump_seq(tx: &mut PgConnection, conversation_id: Uuid) -> Result<i64, Problem> {
+pub(crate) async fn bump_seq(tx: &mut PgConnection, conversation_id: Uuid) -> Result<i64, Problem> {
     sqlx::query_scalar("UPDATE conversations SET seq = seq + 1 WHERE id = $1 RETURNING seq")
         .bind(conversation_id)
         .fetch_one(tx)
@@ -170,7 +170,7 @@ async fn bump_seq(tx: &mut PgConnection, conversation_id: Uuid) -> Result<i64, P
         .map_err(internal)
 }
 
-async fn fetch_message(tx: &mut PgConnection, id: Uuid) -> Result<Value, Problem> {
+pub(crate) async fn fetch_message(tx: &mut PgConnection, id: Uuid) -> Result<Value, Problem> {
     let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {} FROM messages m WHERE m.id = $1",
         message_columns("m")
@@ -184,7 +184,7 @@ async fn fetch_message(tx: &mut PgConnection, id: Uuid) -> Result<Value, Problem
 
 /// `kind` (`message.created` ou `message.updated`) aux destinataires lus dans la transaction,
 /// après le commit.
-async fn publish(
+pub(crate) async fn publish(
     state: &AppState,
     access: &Access,
     users: Vec<Uuid>,
@@ -278,7 +278,7 @@ async fn send(
 }
 
 /// Message de la conversation verrouillé : `(auteur, état)`. Absent ou ailleurs : `404`.
-async fn lock_message(
+pub(crate) async fn lock_message(
     tx: &mut PgConnection,
     access: &Access,
     raw_id: &str,
@@ -371,15 +371,60 @@ async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `POST /conversations/{id}/messages/{message_id}/removal` : l'administrateur du groupe retire un
-/// message. Contenu effacé, `seq` avancé et ligne d'audit dans une seule transaction (INV-8).
+/// Retrait d'un message `sent` ou `edited` (AD-41) : contenu effacé, `seq` avancé, ligne
+/// `message.removed` au journal, dans la transaction de l'appelant. Rend `(seq, message)`, ou
+/// `None` quand l'état n'est ni `sent` ni `edited` (rien n'est écrit). Aucun contrôle de droit.
+pub(crate) async fn remove_message(
+    tx: &mut PgConnection,
+    space_id: Uuid,
+    conversation_id: Uuid,
+    message_id: Uuid,
+    actor: Uuid,
+) -> Result<Option<(i64, Value)>, Problem> {
+    let state: Option<String> = sqlx::query_scalar(
+        "SELECT state FROM messages WHERE id = $1 AND conversation_id = $2 FOR UPDATE",
+    )
+    .bind(message_id)
+    .bind(conversation_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(internal)?;
+    if !matches!(state.as_deref(), Some("sent" | "edited")) {
+        return Ok(None);
+    }
+    let seq = bump_seq(tx, conversation_id).await?;
+    sqlx::query(
+        "UPDATE messages SET content = NULL, state = 'removed', removed_at = now(), last_change_seq = $2 \
+         WHERE id = $1",
+    )
+    .bind(message_id)
+    .bind(seq)
+    .execute(&mut *tx)
+    .await
+    .map_err(internal)?;
+    audit::record(
+        tx,
+        space_id,
+        actor,
+        "message.removed",
+        None,
+        Some(message_id),
+    )
+    .await?;
+    let message = fetch_message(tx, message_id).await?;
+    Ok(Some((seq, message)))
+}
+
+/// `POST /conversations/{id}/messages/{message_id}/removal` : le détenteur de `manage_messages`
+/// retire un message d'un groupe ou d'un salon. Contenu effacé, `seq` avancé et ligne d'audit dans
+/// une seule transaction (INV-8). Pas de hiérarchie (AD-59).
 async fn remove(
     State(state): State<AppState>,
     auth: AuthUser,
     Path((conversation_id, message_id)): Path<(String, String)>,
 ) -> Result<StatusCode, Problem> {
     let access = Access::load(&state.pool, &conversation_id, auth.user_id).await?;
-    let Scope::Group { space_id } = access.scope else {
+    let (Scope::Group { space_id } | Scope::Channel { space_id }) = access.scope else {
         return Err(Problem::new(ProblemCode::PermissionDenied));
     };
     let mut tx = begin(&state, &access, Write::Other).await?;
@@ -391,26 +436,11 @@ async fn remove(
     if message_state == "deleted" {
         return Err(Problem::new(ProblemCode::MessageDeleted));
     }
-    let seq = bump_seq(&mut tx, access.conversation_id).await?;
-    sqlx::query(
-        "UPDATE messages SET content = NULL, state = 'removed', removed_at = now(), last_change_seq = $2 \
-         WHERE id = $1",
-    )
-    .bind(id)
-    .bind(seq)
-    .execute(&mut *tx)
-    .await
-    .map_err(internal)?;
-    audit::record(
-        &mut tx,
-        space_id,
-        access.me,
-        "message.removed",
-        None,
-        Some(id),
-    )
-    .await?;
-    let message = fetch_message(&mut tx, id).await?;
+    let Some((seq, message)) =
+        remove_message(&mut tx, space_id, access.conversation_id, id, access.me).await?
+    else {
+        return Ok(StatusCode::NO_CONTENT);
+    };
     let users = recipients(&mut tx, &access).await?;
     tx.commit().await.map_err(internal)?;
     publish(&state, &access, users, "message.updated", seq, &message).await;

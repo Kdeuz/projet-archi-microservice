@@ -47,6 +47,7 @@ pub enum ProblemCode {
     LayoutOutdated,
     RolesFull,
     RolesOutdated,
+    AlertClosed,
     OwnerCannotLeave,
     InviteExpired,
     MemberMuted,
@@ -94,6 +95,7 @@ impl ProblemCode {
             Self::LayoutOutdated => "layout_outdated",
             Self::RolesFull => "roles_full",
             Self::RolesOutdated => "roles_outdated",
+            Self::AlertClosed => "alert_closed",
             Self::OwnerCannotLeave => "owner_cannot_leave",
             Self::InviteExpired => "invite_expired",
             Self::MemberMuted => "member_muted",
@@ -122,6 +124,7 @@ impl ProblemCode {
             | Self::LayoutOutdated
             | Self::RolesFull
             | Self::RolesOutdated
+            | Self::AlertClosed
             | Self::OwnerCannotLeave
             | Self::MessageRemoved => StatusCode::CONFLICT,
             Self::InvalidCredentials | Self::Unauthenticated => StatusCode::UNAUTHORIZED,
@@ -185,6 +188,7 @@ impl ProblemCode {
             Self::LayoutOutdated => "Layout outdated",
             Self::RolesFull => "Roles full",
             Self::RolesOutdated => "Roles outdated",
+            Self::AlertClosed => "Alert closed",
             Self::OwnerCannotLeave => "Owner cannot leave",
             Self::InviteExpired => "Invite expired",
             Self::MemberMuted => "Member muted",

@@ -4,6 +4,7 @@
 use axum::{Router, routing::get};
 use common::{Problem, ProblemCode};
 
+pub mod alerts;
 pub mod audit;
 pub mod blocks;
 pub mod config;
@@ -43,6 +44,7 @@ pub(crate) fn ts(column: &str) -> String {
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(|| async {}))
+        .merge(alerts::routes())
         .merge(friends::routes())
         .merge(invites::routes())
         .merge(blocks::routes())
