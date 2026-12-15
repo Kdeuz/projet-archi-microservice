@@ -487,19 +487,24 @@ async fn a_vanished_channel_gives_not_found(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn removal_is_closed_in_a_channel(pool: PgPool) {
+async fn removal_in_a_channel_needs_manage_messages(pool: PgPool) {
     let core = Core::new(pool).await;
     let t = club(&core).await;
     let id = uid(&core.say(t.b, t.conv, "x").await.body["id"]);
-    for who in [t.a, t.b] {
-        let r = core
-            .call("POST", &format!("{}/{id}/removal", msgs(t.conv)), who, None)
-            .await;
-        assert_eq!(
-            (r.status, r.body["code"].as_str()),
-            (StatusCode::FORBIDDEN, Some("permission_denied"))
-        );
-    }
+    let path = format!("{}/{id}/removal", msgs(t.conv));
+    let r = core.call("POST", &path, t.b, None).await;
+    assert_eq!(
+        (r.status, r.body["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("permission_denied"))
+    );
+    let r = core.call("POST", &path, t.a, None).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    let state: String = sqlx::query_scalar("SELECT state FROM messages WHERE id = $1")
+        .bind(id)
+        .fetch_one(&core.pool)
+        .await
+        .unwrap();
+    assert_eq!(state, "removed");
 }
 
 async fn typing(core: &Core, user: Uuid, conv: Uuid) {
