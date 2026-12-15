@@ -182,6 +182,12 @@
       "sourceType": "github",
       "skillPath": "skills/method/bmod-method/SKILL.md",
       "computedHash": "d775758fd3040e0148061760055ccef3eb39f48a47e5a0a725f7abb2fad19aff"
+    },
+    "frontend-slides": {
+      "source": "zarazhangrui/frontend-slides",
+      "sourceType": "github",
+      "skillPath": "SKILL.md",
+      "computedHash": "000d3359f7e63d5671f76270d7db249bc0593e6610fdbf601c3cf656e8f603b5"
     }
   }
 }

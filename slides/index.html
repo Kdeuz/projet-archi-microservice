@@ -1,0 +1,1117 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Racconnect — oral d'architecture microservices</title>
+<style>
+/* ===========================================
+   POLICES LOCALES (OFL) — aucune requête réseau en salle
+   =========================================== */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(fonts/bricolage-grotesque-600-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(fonts/bricolage-grotesque-600-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 700;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(fonts/bricolage-grotesque-700-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 700;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(fonts/bricolage-grotesque-700-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(fonts/ibm-plex-sans-400-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(fonts/ibm-plex-sans-400-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(fonts/ibm-plex-sans-500-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(fonts/ibm-plex-sans-500-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(fonts/ibm-plex-sans-600-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(fonts/ibm-plex-sans-600-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(fonts/jetbrains-mono-500-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(fonts/jetbrains-mono-500-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+
+/* ===========================================
+   JETONS — repris de slides/design.md
+   Changer ici change tout le deck.
+   =========================================== */
+:root {
+    --bg: #f5f6f8;
+    --surface: #ffffff;
+    --band: #1a1b1e;
+    --border: #d4d7dc;
+    --text: #1a1b1e;
+    --muted: #5c6370;
+    --accent: #5b4be0;
+    --accent-soft: #ecebfc;
+    --on-accent: #ffffff;
+    --success: #1b7f3b;
+    --warn: #8a6100;
+    --danger: #c62828;
+
+    --f-display: 'Bricolage Grotesque', 'IBM Plex Sans', sans-serif;
+    --f-body: 'IBM Plex Sans', sans-serif;
+    --f-mono: 'JetBrains Mono', monospace;
+
+    --mx: 120px;
+    --mt: 96px;
+    --r-sm: 8px;
+    --r-md: 14px;
+    --r-lg: 24px;
+
+    --stage-bg: #0c0c0e;
+    --slide-bg: var(--bg);
+    --ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+/* ===========================================
+   viewport-base.css (skill frontend-slides) — copie intégrale
+   =========================================== */
+/* ===========================================
+   FIXED 16:9 STAGE: MANDATORY BASE STYLES
+   Include this ENTIRE file in every presentation.
+   Slides are authored at 1920×1080 and scaled as a whole.
+   =========================================== */
+
+/* 1. Lock the browser viewport */
+html,
+body {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+    background: var(--stage-bg, #000);
+}
+
+/* 2. Full-window deck viewport */
+.deck-viewport {
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    background: var(--stage-bg, #000);
+}
+
+/* 3. Fixed 16:9 design canvas.
+   JavaScript sets transform: translate(...) scale(...). */
+.deck-stage {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    transform-origin: 0 0;
+    background: var(--slide-bg, #fff);
+}
+
+/* 4. Slides stack inside the fixed stage.
+   Content must be laid out at 1920×1080, not reflowed per device. */
+.slide {
+    position: absolute;
+    inset: 0;
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    display: block;
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+    background: var(--slide-bg, #fff);
+}
+
+.slide.active,
+.slide.visible {
+    visibility: visible;
+    opacity: 1;
+    pointer-events: auto;
+    z-index: 1;
+}
+
+/* 5. Keep media inside authored slide bounds */
+img,
+video,
+canvas,
+svg {
+    max-width: 100%;
+    max-height: 100%;
+}
+
+/* 6. Presentation chrome stays outside the slide design system */
+.deck-controls {
+    position: fixed;
+    left: 50%;
+    bottom: 22px;
+    transform: translateX(-50%);
+    z-index: 1000;
+}
+
+/* 7. Print one fixed-size slide per page */
+@media print {
+    html,
+    body {
+        width: 1920px;
+        height: auto;
+        overflow: visible;
+        background: #fff;
+    }
+
+    .deck-viewport {
+        position: static;
+        overflow: visible;
+        background: #fff;
+    }
+
+    .deck-stage {
+        position: static;
+        width: auto;
+        height: auto;
+        transform: none !important;
+        background: none;
+    }
+
+    .slide {
+        position: relative;
+        display: block !important;
+        visibility: visible !important;
+        opacity: 1 !important;
+        pointer-events: auto !important;
+        width: 1920px;
+        height: 1080px;
+        break-after: page;
+        page-break-after: always;
+    }
+
+    .slide:last-child {
+        break-after: auto;
+        page-break-after: auto;
+    }
+
+    .deck-controls {
+        display: none !important;
+    }
+}
+
+/* 8. Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.2s !important;
+    }
+}
+
+
+/* ===========================================
+   SLIDE DE BASE
+   =========================================== */
+.slide {
+    padding: var(--mt) var(--mx) 0;
+    font-family: var(--f-body);
+    color: var(--text);
+    font-size: 34px;
+    line-height: 1.35;
+}
+.slide.band {
+    --slide-bg: var(--band);
+    background:
+        radial-gradient(circle at 1px 1px, rgba(167, 159, 247, 0.16) 1.5px, transparent 0) 0 0 / 48px 48px,
+        radial-gradient(ellipse at 80% 110%, rgba(91, 75, 224, 0.35), transparent 60%),
+        var(--band);
+    color: #f2f3f5;
+}
+
+h2 {
+    font-family: var(--f-display);
+    font-weight: 700;
+    font-size: 76px;
+    line-height: 1.05;
+    letter-spacing: -0.01em;
+    margin-bottom: 28px;
+}
+code {
+    font-family: var(--f-mono);
+    font-weight: 500;
+    font-size: 0.82em;
+    background: var(--accent-soft);
+    color: #3b2fb0;
+    padding: 0.04em 0.28em;
+    border-radius: var(--r-sm);
+    white-space: nowrap;
+}
+b { font-weight: 600; }
+.muted { color: var(--muted); }
+
+/* Numéro et nom de partie, première slide d'une partie */
+.part {
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 14px;
+}
+.part.on-band { color: #a79ff7; }
+
+/* Message clé de la partie */
+.key {
+    font-family: var(--f-display);
+    font-weight: 600;
+    font-size: 48px;
+    line-height: 1.15;
+    border-left: 8px solid var(--accent);
+    padding-left: 32px;
+    margin-bottom: 44px;
+    max-width: 1600px;
+}
+.key code { font-size: 0.78em; }
+
+.lead {
+    font-size: 40px;
+    font-weight: 500;
+    color: var(--muted);
+    margin-bottom: 36px;
+}
+.lead.tight-lead { margin-bottom: 24px; }
+.note {
+    font-size: 26px;
+    color: var(--muted);
+    margin-top: 28px;
+    max-width: 1680px;
+}
+
+/* ===========================================
+   PIED DE SLIDE (ajouté par le script)
+   =========================================== */
+.foot {
+    position: absolute;
+    left: var(--mx);
+    right: var(--mx);
+    bottom: 28px;
+    height: 40px;
+    display: flex;
+    align-items: center;
+    gap: 28px;
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    border-top: 2px solid var(--border);
+    padding-top: 14px;
+    box-sizing: content-box;
+}
+.foot .fp { flex: 1; }
+.foot .fn { font-variant-numeric: tabular-nums; }
+.foot img { height: 32px; width: auto; }
+
+/* ===========================================
+   TITRE ET FIN
+   =========================================== */
+.title-wrap {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 28px;
+    text-align: center;
+}
+.hero-logo { height: 160px; width: auto; max-width: none; margin-bottom: 24px; }
+.hero-sub { font-family: var(--f-display); font-weight: 600; font-size: 52px; }
+.hero-meta { font-size: 30px; color: #aab0b8; letter-spacing: 0.02em; }
+.hero-q { font-family: var(--f-display); font-weight: 700; font-size: 120px; line-height: 1; }
+
+/* ===========================================
+   LISTES ET CARTES
+   =========================================== */
+.list { list-style: none; display: grid; gap: 22px; }
+.list li { position: relative; padding-left: 40px; }
+.list li::before {
+    content: ""; position: absolute; left: 0; top: 0.5em;
+    width: 16px; height: 16px; border-radius: 4px; background: var(--accent);
+}
+.big-list { gap: 44px; max-width: 1600px; font-size: 40px; }
+
+.cards { display: grid; gap: 32px; }
+.cards.three { grid-template-columns: repeat(3, 1fr); }
+.cards.lieux .card { padding: 48px 44px; font-size: 34px; }
+.cards.lieux .card-k { font-size: 56px; }
+.card {
+    background: var(--surface);
+    border: 2px solid var(--border);
+    border-radius: var(--r-lg);
+    padding: 36px 40px;
+    display: flex; flex-direction: column; gap: 14px;
+    font-size: 30px;
+    color: var(--muted);
+}
+.card-k { font-family: var(--f-display); font-weight: 700; font-size: 44px; color: var(--text); line-height: 1.1; }
+.card-id {
+    font-size: 22px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent);
+}
+.cards.tall .card { min-height: 520px; gap: 22px; }
+.cards.tall .card-k { font-size: 46px; }
+.card.accent { background: var(--accent-soft); border-color: var(--accent); }
+
+.grid-sec { grid-template-columns: repeat(4, 1fr); }
+.grid-sec .card { padding: 30px 32px; font-size: 27px; }
+.grid-sec .card-k { font-size: 38px; }
+.grid-sec .card.wide { grid-column: 1 / -1; }
+
+/* Deux colonnes : la colonne « conçu » a une bordure tiretée */
+.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; }
+.col {
+    background: var(--surface);
+    border: 2px solid var(--border);
+    border-radius: var(--r-lg);
+    padding: 40px 44px;
+}
+.col.designed { background: transparent; border: 3px dashed var(--muted); }
+.col-h {
+    font-size: 22px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+    color: var(--muted); margin-bottom: 24px; display: flex; align-items: center; gap: 16px;
+}
+.col-big { font-family: var(--f-display); font-weight: 700; font-size: 52px; line-height: 1.1; margin-bottom: 24px; }
+.col-text { font-size: 32px; margin-bottom: 18px; }
+.col .list { font-size: 30px; gap: 20px; }
+.tag {
+    display: inline-block; font-size: 22px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
+    border: 2px dashed var(--muted); color: var(--muted); border-radius: var(--r-sm); padding: 2px 12px;
+}
+.warn-tag { border: 2px solid var(--warn); color: var(--warn); margin-right: 12px; }
+
+.two-col.tight .col { padding: 30px 40px; }
+.elist { list-style: none; display: grid; gap: 14px; font-size: 28px; }
+.elist li { display: flex; gap: 18px; align-items: baseline; }
+.elist li span {
+    font-family: var(--f-mono); font-weight: 500; font-size: 24px; color: var(--accent);
+    flex: none; width: 58px;
+}
+.elist em { font-style: normal; color: var(--warn); font-weight: 600; font-size: 24px; }
+
+/* ===========================================
+   TABLEAUX — aucune animation (on lit des chiffres)
+   =========================================== */
+.tbl { width: 100%; border-collapse: collapse; font-size: 28px; }
+.tbl th {
+    text-align: left; font-size: 22px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+    color: var(--muted); padding: 0 20px 16px 0; border-bottom: 3px solid var(--text);
+}
+.tbl th code { text-transform: none; letter-spacing: 0; }
+.th-note { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.tbl td { padding: 18px 20px 18px 0; border-bottom: 2px solid var(--border); vertical-align: top; }
+.tbl .num { text-align: right; font-variant-numeric: tabular-nums; font-family: var(--f-display); font-weight: 600; font-size: 40px; }
+.tbl th.num { font-family: var(--f-body); font-size: 22px; }
+.tbl.compact td { padding-top: 12px; padding-bottom: 12px; }
+.tbl tr.hl td { background: var(--accent-soft); }
+.tbl tr.hl td:first-child { box-shadow: inset 6px 0 0 var(--accent); padding-left: 16px; }
+.tbl .ok { color: var(--success); font-weight: 600; white-space: nowrap; }
+.tbl .todo { color: var(--muted); font-weight: 600; white-space: nowrap; }
+.tbl tr.designed-row td { color: var(--muted); border-bottom-style: dashed; }
+
+/* ===========================================
+   CHAÎNE, PIPELINE, PILE
+   =========================================== */
+.chain { display: grid; grid-template-columns: 1fr 60px 1fr 60px 1fr; align-items: stretch; margin-bottom: 44px; }
+.step {
+    background: var(--surface); border: 2px solid var(--border); border-radius: var(--r-lg);
+    padding: 32px 34px; display: flex; flex-direction: column; gap: 14px; font-size: 28px;
+}
+.step-k { font-family: var(--f-display); font-weight: 700; font-size: 46px; color: var(--accent); }
+.step-f { margin-top: auto; font-size: 24px; color: var(--muted); border-top: 2px solid var(--border); padding-top: 14px; }
+.arrow { display: flex; align-items: center; justify-content: center; font-size: 48px; color: var(--muted); }
+.ears {
+    font-size: 32px; line-height: 1.4; border-left: 8px solid var(--accent); padding: 8px 0 8px 32px; max-width: 1600px;
+}
+.ears-id { display: block; font-family: var(--f-mono); font-size: 24px; color: var(--accent); margin-bottom: 8px; }
+
+.pipeline { list-style: none; display: grid; grid-template-columns: repeat(7, 1fr); gap: 16px; margin: 20px 0 60px; }
+.pipeline li {
+    position: relative; background: var(--surface); border: 2px solid var(--border); border-radius: var(--r-md);
+    padding: 26px 22px 28px; display: flex; flex-direction: column; gap: 10px; font-size: 24px; color: var(--muted);
+    min-height: 260px;
+}
+.pipeline li b { font-family: var(--f-display); font-size: 32px; color: var(--text); font-weight: 700; }
+.pipeline li code { font-size: 0.9em; }
+.pipeline .n {
+    width: 52px; height: 52px; border-radius: 50%; background: var(--accent); color: var(--on-accent);
+    font-family: var(--f-display); font-weight: 700; font-size: 28px; display: grid; place-items: center; margin-bottom: 8px;
+}
+.pipeline li:not(:last-child)::after {
+    content: "→"; position: absolute; right: -16px; top: 30px; font-size: 24px; color: var(--muted);
+    width: 16px; text-align: center;
+}
+.facts { display: flex; align-items: center; gap: 64px; font-size: 32px; }
+.facts p:first-child { display: flex; align-items: baseline; gap: 18px; white-space: nowrap; }
+.facts .big { font-family: var(--f-display); font-weight: 700; font-size: 110px; color: var(--accent); line-height: 1; }
+.facts p:last-child { border-left: 3px solid var(--border); padding-left: 48px; color: var(--muted); }
+
+.stack { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; }
+.sc {
+    background: var(--surface); border: 2px solid var(--border); border-radius: var(--r-md);
+    padding: 20px 24px; display: flex; flex-direction: column; gap: 6px; font-size: 23px; color: var(--muted); line-height: 1.3;
+}
+.sc b { font-family: var(--f-display); font-weight: 700; font-size: 32px; color: var(--text); }
+.sc b code { font-size: 0.8em; }
+.sc-h { font-size: 22px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.sc.accent { background: var(--accent-soft); border-color: var(--accent); }
+
+/* ===========================================
+   SCHÉMA DES SERVICES (SVG)
+   =========================================== */
+.diagram-row { display: flex; gap: 40px; align-items: flex-start; }
+.diagram { flex: none; height: auto; max-height: none; max-width: none; }
+.diagram .nd { fill: var(--surface); stroke: var(--text); stroke-width: 3; }
+.diagram .nd.strong { fill: var(--accent-soft); stroke: var(--accent); }
+.diagram .nd.planned { fill: transparent; stroke: var(--muted); stroke-dasharray: 10 8; }
+.diagram .nt { font-family: var(--f-display); font-weight: 700; font-size: 32px; text-anchor: middle; fill: var(--text); }
+.diagram .nt.mono { font-family: var(--f-mono); font-weight: 500; font-size: 30px; }
+.diagram .nt.sm { font-family: var(--f-body); font-weight: 600; font-size: 24px; }
+.diagram .el { font-family: var(--f-body); font-size: 23px; text-anchor: middle; fill: var(--muted); }
+.diagram .el.l { text-anchor: start; font-family: var(--f-mono); font-size: 22px; }
+.diagram .ln { stroke: var(--text); stroke-width: 3; fill: none; }
+.diagram .lnA { stroke: var(--accent); stroke-width: 3.5; }
+.diagram .lnM { stroke: var(--muted); stroke-width: 3; }
+.diagram .hop line { stroke: var(--bg); stroke-width: 12; }
+.diagram .bus { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 3; }
+.diagram .bt { font-family: var(--f-mono); font-weight: 500; font-size: 32px; text-anchor: middle; fill: var(--accent); }
+.diagram .db { fill: var(--surface); stroke: var(--muted); stroke-width: 3; }
+.diagram .db-top { fill: none; stroke: var(--muted); stroke-width: 3; }
+.annot { display: grid; gap: 30px; font-size: 26px; padding-top: 10px; }
+.annot p { border-top: 3px solid var(--border); padding-top: 18px; }
+.sw { display: inline-block; width: 28px; height: 6px; vertical-align: middle; margin-right: 10px; border-radius: 3px; }
+.sw-a { background: var(--accent); }
+
+/* ===========================================
+   FLUX OUTBOX
+   =========================================== */
+.flow { display: flex; align-items: stretch; gap: 0; margin-bottom: 30px; }
+.fbox {
+    background: var(--surface); border: 2px solid var(--border); border-radius: var(--r-md);
+    padding: 24px 26px; display: flex; flex-direction: column; gap: 8px; font-size: 26px; color: var(--muted);
+    flex: 1;
+}
+.fbox.tx { border: 3px solid var(--text); }
+.fbox.busbox { background: var(--accent-soft); border-color: var(--accent); flex: 0.7; }
+.fk { font-family: var(--f-display); font-weight: 700; font-size: 34px; color: var(--text); }
+.fk code { font-size: 0.85em; }
+.farrow {
+    flex: none; width: 110px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font-size: 22px; color: var(--muted); text-align: center; line-height: 1.2;
+}
+.farrow { font-weight: 600; }
+.farrow .ar { font-size: 48px; line-height: 1; color: var(--text); font-weight: 400; }
+.flow.second { border-top: 2px dashed var(--border); padding-top: 30px; }
+.flow.second .fbox { flex: 0 0 340px; }
+.flow-note { align-self: center; font-size: 28px; padding-left: 40px; flex: 1; }
+.callout {
+    margin-top: 48px; font-size: 28px; padding: 26px 32px; border: 2px solid var(--warn);
+    border-radius: var(--r-md); background: #fdf7e6; max-width: 1600px;
+}
+
+/* ===========================================
+   MESURES — barres p95, échelle 1 px = 1 ms
+   =========================================== */
+.chart { position: relative; margin: 30px 0 0 0; }
+.ch-axis { position: relative; height: 50px; margin-left: 380px; }
+.mk {
+    z-index: 1;
+    position: absolute; top: 0; transform: translateX(-50%); font-size: 22px; font-weight: 600; white-space: nowrap;
+}
+.mk::after { z-index: 1;
+    content: ""; position: absolute; left: 50%; top: 36px; width: 0; height: 430px; border-left: 3px dashed currentColor;
+}
+.mk-good { color: var(--success); }
+.mk-pass { color: var(--warn); }
+.ch-row { display: flex; align-items: center; height: 104px; }
+.ch-l { width: 380px; flex: none; font-size: 30px; font-weight: 600; display: flex; flex-direction: column; line-height: 1.2; }
+.ch-l small { font-size: 23px; font-weight: 400; color: var(--muted); }
+.ch-track { position: relative; flex: 1; height: 56px; display: flex; align-items: center; }
+.bar { height: 56px; background: var(--accent); border-radius: 0 var(--r-sm) var(--r-sm) 0; flex: none; }
+.bar.warn { background: repeating-linear-gradient(-45deg, var(--warn) 0 14px, #a77a12 14px 28px); }
+.ch-v { position: relative; z-index: 2; background: var(--bg); padding: 2px 10px; margin-left: 8px; font-size: 28px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ch-v .ok { color: var(--success); }
+.ch-v .warn { color: var(--warn); }
+
+/* ===========================================
+   LIMITES (grille 3 × 3)
+   =========================================== */
+.limits { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; }
+.lim {
+    background: var(--surface); border: 2px solid var(--border); border-radius: var(--r-md);
+    padding: 24px 28px; display: flex; flex-direction: column; gap: 14px; min-height: 196px;
+}
+.lim b { font-size: 28px; line-height: 1.25; }
+.lim span { font-size: 24px; color: var(--muted); padding-left: 34px; position: relative; margin-top: auto; }
+.lim span::before { content: "→"; position: absolute; left: 0; color: var(--accent); font-weight: 600; }
+
+/* ===========================================
+   DÉMO
+   =========================================== */
+.demo-slide .hero { font-size: 120px; margin-bottom: 40px; }
+.demo-list {
+    list-style: none; counter-reset: d; display: grid; grid-template-columns: 1fr 1fr; gap: 40px 80px;
+    font-size: 40px; max-width: 1680px;
+}
+.demo-list li { counter-increment: d; display: flex; gap: 22px; align-items: baseline; }
+.demo-list li::before {
+    content: counter(d); font-family: var(--f-display); font-weight: 700; color: #a79ff7; font-size: 40px; width: 36px; flex: none;
+}
+
+/* ===========================================
+   ENTRÉE — fondu vers le haut, 300 ms, décalage 80 ms
+   =========================================== */
+.reveal {
+    opacity: 0;
+    transform: translateY(24px);
+    transition: opacity 300ms var(--ease), transform 300ms var(--ease);
+}
+.slide.visible .reveal { opacity: 1; transform: none; }
+.slide.visible .reveal:nth-of-type(2) { transition-delay: 80ms; }
+.slide.visible .reveal:nth-of-type(3) { transition-delay: 160ms; }
+.slide.visible .reveal:nth-of-type(4) { transition-delay: 240ms; }
+.slide.visible .reveal:nth-of-type(5) { transition-delay: 320ms; }
+@page { size: 1920px 1080px; margin: 0; }
+@media print { .reveal { opacity: 1 !important; transform: none !important; } }
+</style>
+</head>
+<body>
+<div class="deck-viewport">
+<main class="deck-stage" id="deckStage">
+
+<!-- === 1 · TITRE === -->
+<section class="slide band title-slide">
+  <div class="title-wrap">
+    <img class="reveal hero-logo" src="assets/racconnect-sur-fond-sombre.png" alt="Racconnect">
+    <p class="reveal hero-sub">Oral d'architecture microservices — ING3</p>
+    <p class="reveal hero-meta">16 décembre 2026 · Angel · Antonin · Imane · Thomas</p>
+  </div>
+</section>
+
+<!-- === 2 · PARTIE 1 · LE PRODUIT === -->
+<section class="slide" data-part="1 · Choix du projet">
+  <p class="part reveal">1 · Choix du projet</p>
+  <h2 class="reveal">Racconnect</h2>
+  <p class="key reveal">Une messagerie du genre de Discord, pour des communautés de taille modeste, avec une modération plus forte.</p>
+  <p class="lead reveal">Pour des communautés et des groupes d'amis. Trois lieux de discussion :</p>
+  <div class="cards three lieux reveal">
+    <div class="card"><span class="card-k">MP</span><span>Conversation à deux</span></div>
+    <div class="card"><span class="card-k">Groupe privé</span><span>Entre amis</span></div>
+    <div class="card"><span class="card-k">Serveur à salons</span><span>Pour une communauté</span></div>
+  </div>
+</section>
+
+<!-- === 3 · PAR RAPPORT À DISCORD === -->
+<section class="slide" data-part="1 · Choix du projet">
+  <h2 class="reveal">Par rapport à Discord</h2>
+  <div class="two-col reveal">
+    <div class="col">
+      <p class="col-h">En moins</p>
+      <ul class="list">
+        <li><b>Plus tard :</b> vocal, vidéo, partage d'écran</li>
+        <li><b>Jamais :</b> emojis personnalisés par serveur, mode lent</li>
+        <li><b>Jamais :</b> API publique pour bots. Les webhooks entrants restent la seule intégration.</li>
+        <li><b>Jamais :</b> abonnement payant, application mobile native, chiffrement de bout en bout</li>
+      </ul>
+    </div>
+    <div class="col designed">
+      <p class="col-h">En plus <span class="tag">conçu, E09</span></p>
+      <p class="col-big">Modération automatique dans les serveurs</p>
+      <p class="col-text">Un classifieur juge chaque message à l'envoi. Il alerte un modérateur ou supprime le message.</p>
+      <p class="col-text muted">Il réduit le temps pendant lequel un message offensif reste visible (OKR-5).</p>
+    </div>
+  </div>
+</section>
+
+<!-- === 4 · PARTIE 2 · LA DOCUMENTATION === -->
+<section class="slide" data-part="2 · Organisation et méthode">
+  <p class="part reveal">2 · Organisation et méthode</p>
+  <h2 class="reveal">La documentation</h2>
+  <p class="key reveal">On assume l'usage de l'IA. Les décisions sont les nôtres, écrites avant le code. L'IA exécute des plans qu'on écrit et relit.</p>
+  <p class="lead reveal tight-lead">Tout dans <code>docs/</code>. Le contrat : quel document, où, qui l'écrit.</p>
+  <table class="tbl compact">
+    <thead><tr><th>Niveau</th><th>Document</th><th>Rôle</th></tr></thead>
+    <tbody>
+      <tr><td><b>Produit</b></td><td>brief, PRD</td><td>pour qui, quoi, OKR</td></tr>
+      <tr><td><b>Système</b></td><td>arch-spine, ADR</td><td>services, invariants <code>INV-n</code>, décisions transverses <code>AD-n</code></td></tr>
+      <tr><td><b>Epic</b></td><td>epic, arch-epic, <code>contract.yaml</code></td><td>thème, conception de l'epic, routes et événements</td></tr>
+      <tr><td><b>Story</b></td><td>story, plan</td><td>une fonction livrable, exigences EARS, vérification</td></tr>
+      <tr><td><b>Plan d'ensemble</b></td><td><code>tickets.toml</code></td><td>epics, stories et leurs dépendances</td></tr>
+      <tr><td><b>Preuves</b></td><td><code>docs/veille/</code>, <code>docs/charge/</code></td><td>sources des choix, mesures de charge</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- === 5 · EPICS, ARCH-EPICS, STORIES === -->
+<section class="slide" data-part="2 · Organisation et méthode">
+  <h2 class="reveal">Epics, arch-epics et stories</h2>
+  <div class="chain reveal">
+    <div class="step"><span class="step-k">Epic</span><span>Un thème : comptes, amis et MP, groupes, serveurs, droits…</span><span class="step-f">Dix epics au PRD</span></div>
+    <div class="arrow">→</div>
+    <div class="step"><span class="step-k">Arch-epic</span><span>Écrit avant le code : décisions <code>AD-n</code>, schéma, migrations, flux, <code>contract.yaml</code></span><span class="step-f">Ex. <code>AD-25</code> : limitation de débit de <code>identity</code></span></div>
+    <div class="arrow">→</div>
+    <div class="step"><span class="step-k">Story</span><span>Une fonction livrable : dépendances <code>after</code>, exigences <code>covers</code>, vérification</span><span class="step-f">56 stories et 1 spike · 47 tickets faits</span></div>
+  </div>
+  <blockquote class="ears reveal">
+    <span class="ears-id">E06-REQ-04</span>
+    « SI un membre sans accès à la conversation fait une écriture enrichie, ALORS le système doit répondre comme pour une conversation inexistante. »
+  </blockquote>
+</section>
+
+<!-- === 6 · LE CYCLE D'UNE STORY === -->
+<section class="slide" data-part="2 · Organisation et méthode">
+  <h2 class="reveal">Le cycle d'une story</h2>
+  <ol class="pipeline reveal">
+    <li><span class="n">1</span><b>Veille</b><span>sourcée, dans <code>docs/veille/</code></span></li>
+    <li><span class="n">2</span><b>Branche</b><span>une par story</span></li>
+    <li><span class="n">3</span><b>Plan</b><span>story, arch-epic et contrat</span></li>
+    <li><span class="n">4</span><b>Code</b><span>agent <code>codeur</code></span></li>
+    <li><span class="n">5</span><b>Relecture</b><span>agent <code>relecteur</code></span></li>
+    <li><span class="n">6</span><b>Vérification</b><span>agent <code>verificateur</code></span></li>
+    <li><span class="n">7</span><b>Doc et PR</b><span>graphe à jour, fusion</span></li>
+  </ol>
+  <div class="facts reveal">
+    <p><span class="big">43</span> pull requests fusionnées</p>
+    <p>Pas de CI, par choix de l'équipe : les tests tournent en local avant chaque pull request.</p>
+  </div>
+</section>
+
+<!-- === 7 · PARTIE 3 · LA PILE === -->
+<section class="slide" data-part="3 · Pile et architecture">
+  <p class="part reveal">3 · Pile et architecture</p>
+  <h2 class="reveal">La pile et pourquoi</h2>
+  <p class="key reveal">Quatre services codés, plus <code>classifier</code> conçu, derrière <code>web</code>. Découpés par propriété des données. Un bus d'événements fiable. Un seul service décide les droits. Une limite de charge mesurée.</p>
+  <div class="stack">
+    <div class="sc"><span class="sc-h">Backend</span><b>Rust, <code>axum</code></b><span>Choix de l'équipe : Discord se réécrit en Rust. WebSocket intégré (ADR-0004).</span></div>
+    <div class="sc"><span class="sc-h">Accès base</span><b><code>sqlx</code></b><span>SQL à la main, sans ORM. Une base neuve par test.</span></div>
+    <div class="sc"><span class="sc-h">Base</span><b>PostgreSQL 18</b><span>Droits et rôles relationnels. Transactions pour <code>seq</code> et l'outbox.</span></div>
+    <div class="sc"><span class="sc-h">Bus</span><b>NATS JetStream</b><span>Léger, persistant, requête-réponse avec délai (ADR-0002).</span></div>
+    <div class="sc"><span class="sc-h">Front</span><b>Lit</b><span>Framework vu en cours, préférence d'Angel et Imane.</span></div>
+    <div class="sc"><span class="sc-h">Entrée</span><b>Caddy</b><span>Une seule origine : ni CORS, ni cookie inter-sites (AD-15).</span></div>
+    <div class="sc"><span class="sc-h">Outils</span><b>Compose, Mailpit, k6</b><span>Pile lancée par une commande. Charge rejouable.</span></div>
+    <div class="sc accent"><span class="sc-h">Décisions</span><b>7 ADR</b><span>4 de conception. 3 nés de défauts trouvés pendant la construction.</span></div>
+  </div>
+</section>
+
+<!-- === 8 · LES SERVICES === -->
+<section class="slide" data-part="3 · Pile et architecture">
+  <h2 class="reveal">Pourquoi ces microservices</h2>
+  <p class="lead reveal">ADR-0001. Règle de découpe : la propriété des données. Chaque service possède ses tables.</p>
+  <table class="tbl">
+    <thead><tr><th>Service</th><th>Rôle</th><th>État</th></tr></thead>
+    <tbody>
+      <tr><td><code>web</code></td><td>Caddy. Sert le client Lit. Seul point d'entrée HTTP et WebSocket.</td><td class="ok">codé</td></tr>
+      <tr><td><code>identity</code></td><td>Comptes, connexion, jetons, e-mails, orchestration RGPD</td><td class="ok">codé</td></tr>
+      <tr class="hl"><td><code>core</code></td><td>Amis, espaces, membres, rôles, droits, messages, audit. <b>Seul service qui décide un droit (AD-3).</b></td><td class="ok">codé</td></tr>
+      <tr><td><code>gateway</code></td><td>Connexions WebSocket, présence, livraison temps réel. Aucune base.</td><td class="ok">codé</td></tr>
+      <tr><td><code>media</code></td><td>Stockage des fichiers, URL signées</td><td class="ok">codé</td></tr>
+      <tr class="designed-row"><td><code>classifier</code></td><td>Score d'un texte, sans état</td><td class="todo">conçu (E09)</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- === 9 · SCHÉMA DES SERVICES === -->
+<section class="slide" data-part="3 · Pile et architecture">
+  <h2 class="reveal">Les services et leurs liens</h2>
+  <div class="diagram-row">
+    <svg class="diagram" viewBox="0 0 1240 720" width="1150" role="img" aria-label="Schéma des services : le client passe par web vers identity, core, media et gateway ; les services échangent par nats ; identity, core et media écrivent dans postgres ; media écrit aussi dans le volume de fichiers ; nats envoie les requêtes de score au classifier.">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1a1b1e"/></marker>
+        <marker id="ahA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5b4be0"/></marker>
+        <marker id="ahM" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5c6370"/></marker>
+      </defs>
+      <!-- Entrée : client, web, rail de routage -->
+      <rect class="nd" x="20" y="20" width="220" height="84" rx="14"/><text class="nt" x="130" y="72">Client Lit</text>
+      <line class="ln" x1="240" y1="62" x2="478" y2="62" marker-end="url(#ah)"/>
+      <text class="el" x="359" y="44">HTTPS, WebSocket</text>
+      <rect class="nd" x="480" y="20" width="220" height="84" rx="14"/><text class="nt mono" x="590" y="72">web</text>
+      <line class="ln" x1="590" y1="104" x2="590" y2="160"/>
+      <line class="ln" x1="150" y1="160" x2="1110" y2="160"/>
+      <line class="ln" x1="150" y1="160" x2="150" y2="228" marker-end="url(#ah)"/>
+      <line class="ln" x1="470" y1="160" x2="470" y2="228" marker-end="url(#ah)"/>
+      <line class="ln" x1="790" y1="160" x2="790" y2="228" marker-end="url(#ah)"/>
+      <line class="ln" x1="1110" y1="160" x2="1110" y2="228" marker-end="url(#ah)"/>
+      <text class="el l" x="160" y="204">/api/identity</text>
+      <text class="el l" x="480" y="204">/api/core</text>
+      <text class="el l" x="800" y="204">/api/media</text>
+      <text class="el l" x="1120" y="204">/ws</text>
+      <!-- Services -->
+      <rect class="nd" x="30" y="230" width="240" height="90" rx="14"/><text class="nt mono" x="150" y="285">identity</text>
+      <rect class="nd strong" x="350" y="230" width="240" height="90" rx="14"/><text class="nt mono" x="470" y="285">core</text>
+      <rect class="nd" x="670" y="230" width="240" height="90" rx="14"/><text class="nt mono" x="790" y="285">media</text>
+      <rect class="nd" x="990" y="230" width="240" height="90" rx="14"/><text class="nt mono" x="1110" y="285">gateway</text>
+      <!-- Bus -->
+      <rect class="bus" x="0" y="430" width="1240" height="70" rx="14"/><text class="bt" x="620" y="475">nats</text>
+      <line class="lnA" x1="150" y1="320" x2="150" y2="428" marker-end="url(#ahA)"/>
+      <line class="lnA" x1="450" y1="320" x2="450" y2="428" marker-end="url(#ahA)"/>
+      <line class="lnA" x1="500" y1="428" x2="500" y2="322" marker-end="url(#ahA)"/>
+      <line class="lnA" x1="770" y1="320" x2="770" y2="428" marker-end="url(#ahA)"/>
+      <line class="lnA" x1="820" y1="428" x2="820" y2="322" marker-end="url(#ahA)"/>
+      <line class="lnA" x1="1090" y1="320" x2="1090" y2="428" marker-end="url(#ahA)"/>
+      <line class="lnA" x1="1140" y1="428" x2="1140" y2="322" marker-end="url(#ahA)"/>
+      <line class="lnA" x1="1110" y1="500" x2="1110" y2="588" marker-end="url(#ahA)"/>
+      <!-- Stockage : liens qui passent au-dessus du bus -->
+      <g class="hop">
+        <line x1="210" y1="320" x2="268" y2="596"/>
+        <line x1="400" y1="320" x2="352" y2="596"/>
+        <line x1="700" y1="320" x2="425" y2="610"/>
+        <line x1="870" y1="320" x2="870" y2="596"/>
+      </g>
+      <line class="lnM" x1="210" y1="320" x2="268" y2="596" marker-end="url(#ahM)"/>
+      <line class="lnM" x1="400" y1="320" x2="352" y2="596" marker-end="url(#ahM)"/>
+      <line class="lnM" x1="700" y1="320" x2="425" y2="610" marker-end="url(#ahM)"/>
+      <line class="lnM" x1="870" y1="320" x2="870" y2="596" marker-end="url(#ahM)"/>
+      <!-- Cylindre postgres -->
+      <path class="db" d="M200,612 a110,20 0 0,1 220,0 v70 a110,20 0 0,1 -220,0 z"/>
+      <path class="db-top" d="M200,612 a110,20 0 0,0 220,0"/>
+      <text class="nt mono" x="310" y="668">postgres</text>
+      <path class="db" d="M760,612 a110,20 0 0,1 220,0 v70 a110,20 0 0,1 -220,0 z"/>
+      <path class="db-top" d="M760,612 a110,20 0 0,0 220,0"/>
+      <text class="nt sm" x="870" y="668">volume de fichiers</text>
+      <!-- classifier, conçu -->
+      <rect class="nd planned" x="1000" y="590" width="220" height="90" rx="14"/>
+      <text class="nt mono" x="1110" y="632">classifier</text><text class="el" x="1110" y="664">conçu</text>
+    </svg>
+    <div class="annot">
+      <p class="reveal"><b>Cinq options étudiées.</b> « B ajusté » retenue.</p>
+      <p class="reveal"><b>Refus</b> de séparer <code>spaces</code>, <code>messaging</code> et <code>moderation</code> : les droits auraient traversé trois services à chaque message.</p>
+      <p class="reveal"><span class="sw sw-a"></span><b>Par nats :</b> événements, livraisons, signaux de présence et de saisie, requête de score.</p>
+    </div>
+  </div>
+</section>
+
+<!-- === 10 · DONNÉES === -->
+<section class="slide" data-part="3 · Pile et architecture">
+  <h2 class="reveal">Données</h2>
+  <p class="lead reveal">AD-1, AD-2, AD-12</p>
+  <ul class="list big-list">
+    <li class="reveal"><b>Une base PostgreSQL par service.</b> Aucune lecture croisée.</li>
+    <li class="reveal"><code>core</code> garde une <b>copie en lecture des profils</b>, alimentée par événements.</li>
+    <li class="reveal"><b>Une seule instance</b> pour toutes les bases : budget 0 €, tout tourne sur un PC. AD-2 permet de séparer sans changer le code.</li>
+  </ul>
+  <div class="callout reveal"><span class="tag warn-tag">À assumer</span> Les trois services partagent un même compte PostgreSQL. La séparation tient par la règle AD-2 et la relecture. Suite : un rôle par service.</div>
+</section>
+
+<!-- === 11 · OUTBOX === -->
+<section class="slide" data-part="3 · Pile et architecture">
+  <h2 class="reveal">Événements : l'outbox</h2>
+  <p class="lead reveal">ADR-0002. Aucun événement perdu entre le commit et la publication.</p>
+  <div class="flow reveal">
+    <div class="fbox tx"><span class="fk">Transaction du service</span><span>changement</span><span>+ ligne <code>outbox</code></span></div>
+    <div class="farrow">commit<span class="ar">→</span></div>
+    <div class="fbox"><span class="fk">Relais</span><span>réveil par <code>LISTEN/NOTIFY</code></span><span><code>FOR UPDATE SKIP LOCKED</code></span></div>
+    <div class="farrow"><span class="ar">→</span></div>
+    <div class="fbox busbox"><span class="fk">JetStream</span><span>flux persistant</span></div>
+    <div class="farrow"><span class="ar">→</span></div>
+    <div class="fbox"><span class="fk">Consommateurs</span><span>ignorent un <code>id</code> déjà traité</span></div>
+  </div>
+  <div class="flow second reveal">
+    <div class="fbox"><span class="fk"><code>core</code></span><span>après le commit</span></div>
+    <div class="farrow">NATS core<span class="ar">→</span></div>
+    <div class="fbox"><span class="fk"><code>gateway</code></span><span>livraisons temps réel</span></div>
+    <p class="flow-note"><b>Hors outbox (AD-30).</b> Une livraison perdue se rattrape par <code>seq</code>.</p>
+  </div>
+  <p class="note reveal">Écart à assumer : relève de secours toutes les 5 s (<code>OUTBOX_POLL_INTERVAL_SECONDS</code>) ; AD-6 écrit 1 s.</p>
+</section>
+
+<!-- === 12 · RÈGLES DE LIVRAISON === -->
+<section class="slide" data-part="3 · Pile et architecture">
+  <h2 class="reveal">Livraison fiable</h2>
+  <ul class="list big-list">
+    <li class="reveal"><b>Au moins une fois.</b> Chaque consommateur ignore un <code>id</code> déjà traité.</li>
+    <li class="reveal"><b>Un consommateur n'accuse jamais un échec.</b> Un effet hors base se note en base et se rejoue (ADR-0005).</li>
+    <li class="reveal"><b>Les requêtes NATS core restent hors des flux JetStream</b> (ADR-0006).</li>
+    <li class="reveal"><b>Deux relais ne publient jamais la même ligne</b> (<code>SKIP LOCKED</code>) : on peut répliquer un service.</li>
+  </ul>
+</section>
+
+<!-- === 13 · TEMPS RÉEL ET COHÉRENCE === -->
+<section class="slide" data-part="3 · Pile et architecture">
+  <h2 class="reveal">Temps réel et cohérence</h2>
+  <div class="cards three tall reveal">
+    <div class="card"><span class="card-id">AD-4</span><span class="card-k">Écrire en HTTP, pousser en WebSocket</span><span>Réponse après le commit seulement. Codes HTTP, reprises, clé d'idempotence.</span></div>
+    <div class="card"><span class="card-id">AD-5</span><span class="card-k"><code>seq</code> par conversation</span><span>Ordre unique, sans trou. Un trou ou une reconnexion : le client recharge en HTTP.</span></div>
+    <div class="card"><span class="card-id">AD-3</span><span class="card-k">Destinataires calculés à chaque livraison</span><span>Un membre banni garde son WebSocket mais ne reçoit plus rien dès le message suivant. Coût : une livraison par destinataire.</span></div>
+  </div>
+</section>
+
+<!-- === 14 · SÉCURITÉ === -->
+<section class="slide" data-part="3 · Pile et architecture">
+  <h2 class="reveal">Sécurité</h2>
+  <div class="cards grid-sec reveal">
+    <div class="card"><span class="card-id">ADR-0003 · AD-7</span><span class="card-k">JWT EdDSA, 15 min</span><span>Vérifié localement avec la clé publique d'<code>identity</code>. Exception : ouverture d'un WebSocket, <code>rpc.identity.session.check</code>.</span></div>
+    <div class="card"><span class="card-id">ADR-0003</span><span class="card-k">Renouvellement</span><span>Jeton opaque, haché en base, remplacé à chaque usage : révocable.</span></div>
+    <div class="card"><span class="card-id">AD-7</span><span class="card-k">Cookies et origine</span><span><code>HttpOnly</code>, <code>Secure</code>, <code>SameSite=Strict</code>. <code>gateway</code> vérifie <code>Origin</code>.</span></div>
+    <div class="card"><span class="card-id">Mots de passe</span><span class="card-k">Argon2id</span><span>Paramètres minimaux OWASP.</span></div>
+    <div class="card wide accent"><span class="card-id">ADR-0007</span><span class="card-k">Rang plancher des droits en propre</span><span>Un membre sans rôle, avec un droit en propre, a le rang fixe 1, sous tous les rôles. Créer ou supprimer un rôle ne change plus qui peut sanctionner qui.</span></div>
+  </div>
+</section>
+
+<!-- === 15 · MONTÉE EN CHARGE === -->
+<section class="slide" data-part="3 · Pile et architecture">
+  <h2 class="reveal">Montée en charge : mesures</h2>
+  <p class="lead reveal">k6, <code>load/run.sh</code>. Un message toutes les 2 s par utilisateur. p95 de l'envoi à l'affichage.</p>
+  <div class="chart">
+    <div class="ch-axis"><span class="mk mk-good" style="left:300px">Bon ≤ 300 ms</span><span class="mk mk-pass" style="left:1000px">Passable ≤ 1 s</span></div>
+    <div class="ch-row"><span class="ch-l">25 paires de MP<small>50 connectés</small></span><div class="ch-track"><div class="bar" style="width:36px"></div><span class="ch-v">36 ms · <b class="ok">Bon</b></span></div></div>
+    <div class="ch-row"><span class="ch-l">10 groupes de 5<small>50 connectés</small></span><div class="ch-track"><div class="bar" style="width:51px"></div><span class="ch-v">51 ms · <b class="ok">Bon</b></span></div></div>
+    <div class="ch-row"><span class="ch-l">1 serveur de 50<small>50 connectés</small></span><div class="ch-track"><div class="bar" style="width:143px"></div><span class="ch-v">143 ms · <b class="ok">Bon</b></span></div></div>
+    <div class="ch-row"><span class="ch-l">10 serveurs de 50<small>500 connectés</small></span><div class="ch-track"><div class="bar warn" style="width:953px"></div><span class="ch-v">953 ms · <b class="warn">Passable</b></span></div></div>
+  </div>
+  <p class="note">À 500 connectés en serveurs, chaque message produit 50 livraisons (AD-3) : OKR-2 Bon (500 connectés avec OKR-1 Bon) n'est pas atteint. Suite : une livraison par conversation.</p>
+</section>
+
+<!-- === 16 · PARTIE 4 · CODÉ ET CONÇU === -->
+<section class="slide" data-part="4 · Fait et reste à faire">
+  <p class="part reveal">4 · Fait et reste à faire</p>
+  <h2 class="reveal">Codé et conçu</h2>
+  <p class="key reveal">On connaît nos trous, et chacun a une suite documentée.</p>
+  <div class="two-col tight reveal">
+    <div class="col">
+      <p class="col-h">Codé (MVP)</p>
+      <ul class="elist">
+        <li><span>E01</span>Comptes et profils, RGPD</li>
+        <li><span>E02</span>Amis, blocage, MP temps réel</li>
+        <li><span>E03</span>Groupes privés</li>
+        <li><span>E04</span>Serveurs, salons, invitations <em>· écran 4.8 à faire</em></li>
+        <li><span>E05</span>Rôles, droits, sanctions, audit <em>· backend seul</em></li>
+        <li><span>E06</span>Réactions, épingles, mentions, fils (6.1 à 6.3) <em>· backend seul</em></li>
+      </ul>
+    </div>
+    <div class="col designed">
+      <p class="col-h">Conçu, non codé</p>
+      <ul class="elist">
+        <li><span>E06</span>Fin : 6.4 à 6.7, écrans 6.8 à 6.10</li>
+        <li><span>E07</span>Pièces jointes</li>
+        <li><span>E08</span>Notifications et recherche</li>
+        <li><span>E09</span>Modération automatique</li>
+        <li><span>E10</span>Webhooks entrants</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- === 17 · LIMITES ET SUITE === -->
+<section class="slide" data-part="4 · Fait et reste à faire">
+  <h2 class="reveal">Limites connues et suite</h2>
+  <div class="limits reveal">
+    <div class="lim"><b>p95 à 953 ms, 500 connectés</b><span>Une livraison par conversation, ADR à écrire</span></div>
+    <div class="lim"><b><code>gateway</code> reçoit tout <code>delivery.*</code></b><span>Abonnement par utilisateur connecté</span></div>
+    <div class="lim"><b>Présence multi-<code>gateway</code> : 1<sup>re</sup> réponse gagne</b><span>Fusionner les réponses jusqu'au délai</span></div>
+    <div class="lim"><b>Limites de débit en mémoire (AD-25)</b><span>Compteurs partagés, ou limite dans <code>web</code></span></div>
+    <div class="lim"><b>Aucune limite d'envoi de messages</b><span>Quota par utilisateur et par conversation</span></div>
+    <div class="lim"><b>Une instance PostgreSQL, NATS, Caddy</b><span>Réplique PostgreSQL, NATS en grappe de 3</span></div>
+    <div class="lim"><b>Journaux texte, aucune métrique</b><span>OpenTelemetry et Prometheus, par ADR</span></div>
+    <div class="lim"><b>Aucun hébergement cloud, aucune CI</b><span>ADR d'hébergement (OQ-6), CI par PR</span></div>
+    <div class="lim"><b>Front : tests de <code>web/src/lib/</code> seuls</b><span>Outil de test DOM, après veille et ADR</span></div>
+  </div>
+</section>
+
+<!-- === 18 · DÉMO === -->
+<section class="slide band demo-slide">
+  <p class="part on-band reveal">5 · Démo</p>
+  <h2 class="hero reveal">Démo</h2>
+  <ol class="demo-list reveal">
+    <li>Inscription, e-mail dans Mailpit, connexion</li>
+    <li>Ami, MP temps réel, « en train d'écrire », « vu »</li>
+    <li>Présence vue sans rechargement</li>
+    <li>Groupe privé : membres, photo, fond</li>
+    <li>Serveur : salons, lien d'invitation, message</li>
+    <li>Thème clair et sombre, tiroir mobile</li>
+    <li>Page 404</li>
+  </ol>
+</section>
+
+<!-- === 19 · FIN === -->
+<section class="slide band end-slide">
+  <div class="title-wrap">
+    <img class="reveal hero-logo" src="assets/racconnect-sur-fond-sombre.png" alt="Racconnect">
+    <p class="reveal hero-q">Questions</p>
+  </div>
+</section>
+</main>
+</div>
+<script>
+/* ===========================================
+   CONTRÔLEUR DU DECK
+   Scène 1920×1080 mise à l'échelle ; flèches, espace, Page préc./suiv.
+   (télécommande), Début/Fin, balayage tactile, molette.
+   L'adresse #n ouvre la slide n.
+   =========================================== */
+class SlidePresentation {
+    constructor() {
+        this.slides = [...document.querySelectorAll('.slide')];
+        this.stage = document.getElementById('deckStage');
+        this.current = 0;
+        this.addFooters();
+        this.setupStageScale();
+        this.setupKeyboardNav();
+        this.setupTouchNav();
+        this.setupWheelNav();
+        const fromHash = parseInt(location.hash.slice(1), 10);
+        this.show(Number.isFinite(fromHash) ? fromHash - 1 : 0);
+    }
+
+    /* Pied de slide : partie à gauche, numéro et logo à droite */
+    addFooters() {
+        const total = this.slides.length;
+        this.slides.forEach((slide, i) => {
+            const part = slide.dataset.part;
+            if (!part) return;
+            const foot = document.createElement('footer');
+            foot.className = 'foot';
+            foot.innerHTML = `<span class="fp"></span><span class="fn">${i + 1} / ${total}</span>` +
+                '<img src="assets/racconnect-sur-fond-clair.png" alt="">';
+            foot.querySelector('.fp').textContent = part;
+            slide.appendChild(foot);
+        });
+    }
+
+    setupStageScale() {
+        const scale = () => {
+            const f = Math.min(innerWidth / 1920, innerHeight / 1080);
+            const x = (innerWidth - 1920 * f) / 2;
+            const y = (innerHeight - 1080 * f) / 2;
+            this.stage.style.transform = `translate(${x}px, ${y}px) scale(${f})`;
+        };
+        scale();
+        addEventListener('resize', scale);
+    }
+
+    setupKeyboardNav() {
+        document.addEventListener('keydown', (e) => {
+            const next = ['ArrowRight', 'ArrowDown', ' ', 'PageDown', 'Enter'];
+            const prev = ['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'];
+            if (next.includes(e.key)) { e.preventDefault(); this.show(this.current + 1); }
+            else if (prev.includes(e.key)) { e.preventDefault(); this.show(this.current - 1); }
+            else if (e.key === 'Home') this.show(0);
+            else if (e.key === 'End') this.show(this.slides.length - 1);
+        });
+    }
+
+    setupTouchNav() {
+        let x0 = null;
+        addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; }, { passive: true });
+        addEventListener('touchend', (e) => {
+            if (x0 === null) return;
+            const dx = e.changedTouches[0].clientX - x0;
+            if (Math.abs(dx) > 50) this.show(this.current + (dx < 0 ? 1 : -1));
+            x0 = null;
+        });
+    }
+
+    setupWheelNav() {
+        let lock = false;
+        addEventListener('wheel', (e) => {
+            if (lock || Math.abs(e.deltaY) < 30) return;
+            lock = true;
+            this.show(this.current + (e.deltaY > 0 ? 1 : -1));
+            setTimeout(() => { lock = false; }, 600);
+        }, { passive: true });
+    }
+
+    show(index) {
+        this.current = Math.max(0, Math.min(index, this.slides.length - 1));
+        this.slides.forEach((s, i) => {
+            const on = i === this.current;
+            s.classList.toggle('active', on);
+            s.classList.toggle('visible', on);
+            s.setAttribute('aria-hidden', String(!on));
+        });
+        history.replaceState(null, '', '#' + (this.current + 1));
+    }
+}
+
+new SlidePresentation();
+</script>
+</body>
+</html>
