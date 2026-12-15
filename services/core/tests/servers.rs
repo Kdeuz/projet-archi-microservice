@@ -659,13 +659,10 @@ async fn the_owner_cannot_leave_a_server(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn exclusion_is_closed_on_a_server(pool: PgPool) {
+async fn exclusion_is_open_on_a_server(pool: PgPool) {
     let core = Core::new(pool).await;
     let t = club(&core).await;
     let path = format!("/spaces/{}/members/{}", t.space, t.b);
     let r = core.call("DELETE", &path, t.a, None).await;
-    assert_eq!(
-        (r.status, r.body["code"].as_str()),
-        (StatusCode::FORBIDDEN, Some("permission_denied"))
-    );
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
 }

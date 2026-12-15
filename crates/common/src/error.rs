@@ -49,6 +49,8 @@ pub enum ProblemCode {
     RolesOutdated,
     OwnerCannotLeave,
     InviteExpired,
+    MemberMuted,
+    Banned,
 }
 
 impl ProblemCode {
@@ -94,6 +96,8 @@ impl ProblemCode {
             Self::RolesOutdated => "roles_outdated",
             Self::OwnerCannotLeave => "owner_cannot_leave",
             Self::InviteExpired => "invite_expired",
+            Self::MemberMuted => "member_muted",
+            Self::Banned => "banned",
         }
     }
 
@@ -129,7 +133,9 @@ impl ProblemCode {
             | Self::FriendRequestRefused
             | Self::NotAuthor
             | Self::MemberAddRefused
-            | Self::PermissionDenied => StatusCode::FORBIDDEN,
+            | Self::PermissionDenied
+            | Self::MemberMuted
+            | Self::Banned => StatusCode::FORBIDDEN,
             Self::IdempotencyKeyRequired => StatusCode::BAD_REQUEST,
             Self::LinkInvalid | Self::ExportUnavailable | Self::InviteExpired => StatusCode::GONE,
             Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
@@ -181,6 +187,8 @@ impl ProblemCode {
             Self::RolesOutdated => "Roles outdated",
             Self::OwnerCannotLeave => "Owner cannot leave",
             Self::InviteExpired => "Invite expired",
+            Self::MemberMuted => "Member muted",
+            Self::Banned => "Banned",
         }
     }
 }

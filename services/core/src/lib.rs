@@ -23,6 +23,7 @@ pub mod presence;
 pub mod probe;
 pub mod profiles;
 pub mod roles;
+pub mod sanctions;
 pub mod servers;
 pub mod settings;
 pub mod signals;
@@ -50,6 +51,7 @@ pub fn router(state: AppState) -> Router {
         .merge(messages::routes())
         .merge(probe::routes())
         .merge(roles::routes())
+        .merge(sanctions::routes())
         .merge(servers::routes())
         .merge(signals::routes())
         .merge(spaces::routes())
