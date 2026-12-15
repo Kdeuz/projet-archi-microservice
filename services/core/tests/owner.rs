@@ -254,23 +254,30 @@ async fn a_link_outlives_its_creator_membership(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn exclusion_is_closed_even_on_oneself(pool: PgPool) {
+async fn the_owner_excludes_but_not_oneself(pool: PgPool) {
     let core = Core::new(pool).await;
     let t = club(&core).await;
-    for target in [t.c, t.a] {
-        let r = core
-            .call(
-                "DELETE",
-                &format!("/spaces/{}/members/{target}", t.space),
-                t.a,
-                None,
-            )
-            .await;
-        assert_eq!(
-            problem(&r),
-            (StatusCode::FORBIDDEN, Some("permission_denied"))
-        );
-    }
+    let r = core
+        .call(
+            "DELETE",
+            &format!("/spaces/{}/members/{}", t.space, t.a),
+            t.a,
+            None,
+        )
+        .await;
+    assert_eq!(
+        problem(&r),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("cannot_target_self"))
+    );
+    let r = core
+        .call(
+            "DELETE",
+            &format!("/spaces/{}/members/{}", t.space, t.c),
+            t.a,
+            None,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]

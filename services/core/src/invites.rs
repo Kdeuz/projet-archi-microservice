@@ -337,6 +337,8 @@ async fn accept(
         tx.commit().await.map_err(internal)?;
         return Ok((StatusCode::OK, Json(space)).into_response());
     }
+    // Ordre des refus : `200` membre, `403 banned`, `410`, `409`.
+    members::refuse_banned(&mut tx, space_id, me).await?;
     if !active {
         return Err(Problem::new(ProblemCode::InviteExpired));
     }

@@ -59,7 +59,7 @@ pub(crate) async fn member_json(
         "SELECT m.space_id, m.user_id, p.username, p.avatar_file_id, m.nickname, \
                 COALESCE(g.admin_id = m.user_id, false) AS is_admin, \
                 COALESCE(sv.owner_id = m.user_id, false) AS is_owner, m.permissions, \
-                COALESCE((SELECT array_agg(mr.role_id ORDER BY r.position) \
+                {} AS muted_until, COALESCE((SELECT array_agg(mr.role_id ORDER BY r.position) \
                           FROM member_roles mr JOIN roles r ON r.id = mr.role_id AND r.space_id = mr.space_id \
                           WHERE mr.space_id = m.space_id AND mr.user_id = m.user_id), \
                          ARRAY[]::uuid[]) AS role_ids, {} AS joined_at \
@@ -68,6 +68,7 @@ pub(crate) async fn member_json(
          LEFT JOIN profile_copies p ON p.user_id = m.user_id \
          WHERE m.space_id = $1 AND ($2::uuid IS NULL OR m.user_id = $2) \
          ORDER BY m.joined_at, m.user_id",
+        ts("m.muted_until"),
         ts("m.joined_at")
     )))
     .bind(space_id)
@@ -88,6 +89,7 @@ pub(crate) async fn member_json(
                 "is_owner": r.get::<bool, _>("is_owner"),
                 "role_ids": r.get::<Vec<Uuid>, _>("role_ids"),
                 "permissions": r.get::<Vec<String>, _>("permissions"),
+                "muted_until": r.get::<Option<String>, _>("muted_until"),
                 "joined_at": r.get::<String, _>("joined_at"),
             })
         })
@@ -193,6 +195,7 @@ async fn add_member(
     if is_member(&mut tx, space_id, target).await? {
         return Err(Problem::new(ProblemCode::AlreadyMember));
     }
+    refuse_banned(&mut tx, space_id, target).await?;
     let pair = Pair::new(me, target);
     let friends: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM friendships \
@@ -239,6 +242,27 @@ async fn add_member(
     Ok((StatusCode::CREATED, Json(member)).into_response())
 }
 
+/// `403 banned` si `user` figure dans `bans` de l'espace (INV-6). L'appelant tient `spaces` en
+/// `FOR UPDATE`.
+pub(crate) async fn refuse_banned(
+    conn: &mut PgConnection,
+    space_id: Uuid,
+    user: Uuid,
+) -> Result<(), Problem> {
+    let banned: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM bans WHERE space_id = $1 AND user_id = $2)",
+    )
+    .bind(space_id)
+    .bind(user)
+    .fetch_one(conn)
+    .await
+    .map_err(internal)?;
+    if banned {
+        return Err(Problem::new(ProblemCode::Banned));
+    }
+    Ok(())
+}
+
 /// Fonction d'entrée d'un serveur (AD-48) : plafonds `server_max_members` et `server_max_per_user`,
 /// inscription de `user`, trames `member.updated` (tous les membres) et `space.updated` (`user`).
 /// L'appelant tient `spaces` en `FOR UPDATE` et la copie de `user` en `FOR UPDATE`, et a contrôlé
@@ -250,6 +274,7 @@ pub(crate) async fn join_server(
     user: Uuid,
     deliveries: &mut Deliveries,
 ) -> Result<Value, Problem> {
+    refuse_banned(&mut *tx, space_id, user).await?;
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM members WHERE space_id = $1")
         .bind(space_id)
         .fetch_one(&mut *tx)
@@ -423,7 +448,34 @@ async fn leave(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `DELETE /spaces/{space_id}/members/{user_id}` : exclusion, admin seul.
+/// Retire `target` d'un espace par sanction (exclusion, bannissement) : ligne `members`
+/// supprimée, `member.left` aux restants, puis `space.removed` à la cible en dernier. L'appelant
+/// tient `spaces` en `FOR UPDATE`, a contrôlé le droit et la hiérarchie, et publie après le commit.
+pub(crate) async fn evict(
+    tx: &mut PgConnection,
+    space_id: Uuid,
+    target: Uuid,
+    deliveries: &mut Deliveries,
+) -> Result<(), Problem> {
+    sqlx::query("DELETE FROM members WHERE space_id = $1 AND user_id = $2")
+        .bind(space_id)
+        .bind(target)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+    let remaining = member_ids(&mut *tx, space_id).await?;
+    for user in &remaining {
+        deliveries.push(
+            *user,
+            "member.left",
+            json!({ "space_id": space_id, "user_id": target }),
+        );
+    }
+    deliveries.push(target, "space.removed", json!({ "space_id": space_id }));
+    Ok(())
+}
+
+/// `DELETE /spaces/{space_id}/members/{user_id}` : exclusion, `kick_members` et hiérarchie.
 async fn exclude(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -433,14 +485,6 @@ async fn exclude(
     let space_id = parse_space_id(&raw)?;
     let mut tx = state.pool.begin().await.map_err(internal)?;
     lock_space(&mut tx, space_id, me).await?;
-    let server: bool = sqlx::query_scalar("SELECT kind = 'server' FROM spaces WHERE id = $1")
-        .bind(space_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(internal)?;
-    if server {
-        return Err(Problem::new(ProblemCode::PermissionDenied));
-    }
     let target: Result<Uuid, _> = target_raw.parse();
     if target == Ok(me) {
         return Err(Problem::new(ProblemCode::CannotTargetSelf));
@@ -454,25 +498,10 @@ async fn exclude(
     if !permissions::Rank::acts_on(actor.rank, target_rights.rank) {
         return Err(Problem::new(ProblemCode::PermissionDenied));
     }
-    sqlx::query("DELETE FROM members WHERE space_id = $1 AND user_id = $2")
-        .bind(space_id)
-        .bind(target)
-        .execute(&mut *tx)
-        .await
-        .map_err(internal)?;
-    audit::record(&mut tx, space_id, me, "member.excluded", Some(target), None).await?;
-    let remaining = member_ids(&mut tx, space_id).await?;
-    tx.commit().await.map_err(internal)?;
-
     let mut deliveries = Deliveries::default();
-    for user in &remaining {
-        deliveries.push(
-            *user,
-            "member.left",
-            json!({ "space_id": space_id, "user_id": target }),
-        );
-    }
-    deliveries.push(target, "space.removed", json!({ "space_id": space_id }));
+    evict(&mut tx, space_id, target, &mut deliveries).await?;
+    audit::record(&mut tx, space_id, me, "member.excluded", Some(target), None).await?;
+    tx.commit().await.map_err(internal)?;
     deliveries.publish(&state.nats).await;
     Ok(StatusCode::NO_CONTENT)
 }

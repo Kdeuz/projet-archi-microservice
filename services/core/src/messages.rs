@@ -27,6 +27,7 @@ use crate::{
     moderation::Verdict,
     permissions, profiles,
     state::AppState,
+    ts,
 };
 
 pub fn routes() -> Router<AppState> {
@@ -74,11 +75,20 @@ fn check_content(content: &str, max: usize) -> Result<(), Problem> {
     Ok(())
 }
 
+/// Nature d'une écriture : `Author` crée ou édite un message (refusée à un muet, AD-66) ;
+/// `Other` ne produit pas de message de l'appelant (suppression, retrait, marqueur de lecture).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Write {
+    Author,
+    Other,
+}
+
 /// Transaction d'écriture. MP : verrou de paire (si l'autre existe), puis copie de l'acteur.
 /// Groupe : ligne `spaces` en `FOR SHARE`, copie de l'acteur, puis appartenance relue (AD-39).
 pub(crate) async fn begin(
     state: &AppState,
     access: &Access,
+    write: Write,
 ) -> Result<Transaction<'static, Postgres>, Problem> {
     let mut tx = state.pool.begin().await.map_err(internal)?;
     match access.scope {
@@ -99,16 +109,24 @@ pub(crate) async fn begin(
                 return Err(not_found());
             }
             profiles::lock_actor(&mut tx, access.me).await?;
-            let member: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM members WHERE space_id = $1 AND user_id = $2)",
-            )
+            // Une requête : appartenance et fin de mute, comparée à `now()` de la base.
+            let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+                "SELECT CASE WHEN muted_until > now() THEN {} END AS muted_until \
+                 FROM members WHERE space_id = $1 AND user_id = $2",
+                ts("muted_until")
+            )))
             .bind(space_id)
             .bind(access.me)
-            .fetch_one(&mut *tx)
+            .fetch_optional(&mut *tx)
             .await
-            .map_err(internal)?;
-            if !member {
-                return Err(not_found());
+            .map_err(internal)?
+            .ok_or_else(not_found)?;
+            if write == Write::Author
+                && let Some(until) = row.get::<Option<String>, _>("muted_until")
+            {
+                return Err(
+                    Problem::new(ProblemCode::MemberMuted).with("muted_until", json!(until))
+                );
             }
             if matches!(access.scope, Scope::Channel { .. }) {
                 // Le salon a pu disparaître entre la lecture de l'accès et le verrou d'espace.
@@ -219,7 +237,7 @@ async fn send(
         .and_then(|v| v.parse().ok())
         .ok_or_else(|| Problem::new(ProblemCode::IdempotencyKeyRequired))?;
     let Content { content } = parse_body(&body)?;
-    let mut tx = begin(&state, &access).await?;
+    let mut tx = begin(&state, &access, Write::Author).await?;
     // AD-36 : la clé se cherche sous le verrou de paire, avant toute autre règle.
     let existing: Option<Uuid> = sqlx::query_scalar(
         "SELECT id FROM messages WHERE conversation_id = $1 AND author_id = $2 AND idempotency_key = $3",
@@ -286,7 +304,7 @@ async fn edit(
     body: Bytes,
 ) -> Result<Json<Value>, Problem> {
     let access = Access::load(&state.pool, &conversation_id, auth.user_id).await?;
-    let mut tx = begin(&state, &access).await?;
+    let mut tx = begin(&state, &access, Write::Author).await?;
     let (id, author, message_state) = lock_message(&mut tx, &access, &message_id).await?;
     if author != Some(access.me) {
         return Err(Problem::new(ProblemCode::NotAuthor));
@@ -325,7 +343,7 @@ async fn delete(
     Path((conversation_id, message_id)): Path<(String, String)>,
 ) -> Result<StatusCode, Problem> {
     let access = Access::load(&state.pool, &conversation_id, auth.user_id).await?;
-    let mut tx = begin(&state, &access).await?;
+    let mut tx = begin(&state, &access, Write::Other).await?;
     let (id, author, message_state) = lock_message(&mut tx, &access, &message_id).await?;
     if author != Some(access.me) {
         return Err(Problem::new(ProblemCode::NotAuthor));
@@ -364,7 +382,7 @@ async fn remove(
     let Scope::Group { space_id } = access.scope else {
         return Err(Problem::new(ProblemCode::PermissionDenied));
     };
-    let mut tx = begin(&state, &access).await?;
+    let mut tx = begin(&state, &access, Write::Other).await?;
     permissions::require(&mut tx, space_id, access.me, "manage_messages").await?;
     let (id, _author, message_state) = lock_message(&mut tx, &access, &message_id).await?;
     if message_state == "removed" {

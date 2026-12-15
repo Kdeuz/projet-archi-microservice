@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::{
     conversations::{Access, Scope, friends, internal, recipients},
     delivery::Deliveries,
-    messages::begin,
+    messages::{Write, begin},
     state::AppState,
 };
 
@@ -55,7 +55,7 @@ async fn set_read_marker(
     if seq < 0 {
         return Err(validation("seq"));
     }
-    let mut tx = begin(&state, &access).await?;
+    let mut tx = begin(&state, &access, Write::Other).await?;
     let old: i64 = sqlx::query_scalar(
         "SELECT last_read_seq FROM read_markers \
          WHERE conversation_id = $1 AND user_id = $2 FOR UPDATE",
@@ -150,6 +150,20 @@ async fn deliver_typing(
         return Ok(());
     };
     let mut conn = pool.acquire().await?;
+    if let Scope::Group { space_id } | Scope::Channel { space_id } = access.scope {
+        // E05-REQ-38 : la saisie d'un muet est écartée sans erreur.
+        let muted: bool = sqlx::query_scalar(
+            "SELECT COALESCE((SELECT muted_until > now() FROM members \
+             WHERE space_id = $1 AND user_id = $2), false)",
+        )
+        .bind(space_id)
+        .bind(access.me)
+        .fetch_one(&mut *conn)
+        .await?;
+        if muted {
+            return Ok(());
+        }
+    }
     let targets: Vec<Uuid> = match access.scope {
         Scope::Group { .. } | Scope::Channel { .. } => match recipients(&mut conn, &access).await {
             Ok(users) => users.into_iter().filter(|u| *u != access.me).collect(),
