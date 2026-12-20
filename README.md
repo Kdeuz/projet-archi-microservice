@@ -4,6 +4,8 @@ Application de messagerie communautaire du genre de Discord : messages privés, 
 
 Projet ING3 du cours Architecture microservices et du cours Cloud Front. Dépôt : [github.com/Kdeuz/projet-archi-microservice](https://github.com/Kdeuz/projet-archi-microservice).
 
+![Conversation de groupe dans Racconnect : messages en temps réel, « Vu par 2 » et indicateur « en train d'écrire »](docs/images/racconnect-conversation.svg)
+
 **Sommaire**
 
 1. [Le projet](#1-le-projet)
